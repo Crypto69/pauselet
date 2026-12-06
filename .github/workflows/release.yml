@@ -331,6 +331,9 @@ jobs:
       # The website links to releases/latest/download/<name>, which GitHub
       # resolves against the newest release by exact file name. The versioned
       # names change every release, so each one also carries these copies.
+      # The apps' update check downloads these same names (see
+      # docs/releasing.md): every installed copy depends on them, so never
+      # rename them.
       - name: Add the fixed-name copies the website links to
         run: |
           v='${{ needs.version.outputs.app_version }}'

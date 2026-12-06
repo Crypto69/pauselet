@@ -39,12 +39,17 @@ internal sealed class TrayController : IDisposable
     /// </summary>
     private DateTime _flyoutDeactivatedAt = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
+    /// <summary>Null in the Store build and when the check is turned off.</summary>
+    private readonly Updater? _updater;
+    private UpdateWindow? _updateWindow;
 
-    public TrayController(ReminderEngine engine, OverlayPresenter overlays, Action quit)
+    public TrayController(ReminderEngine engine, OverlayPresenter overlays, Action quit, Updater? updater = null)
     {
         _engine = engine;
         _overlays = overlays;
         _quit = quit;
+        _updater = updater;
+        if (updater is not null) updater.ShowWindow = OpenUpdate;
 
         _icon = new TaskbarIcon
         {
@@ -180,6 +185,14 @@ internal sealed class TrayController : IDisposable
         var settings = new MenuItem { Header = "Settings…" };
         settings.Click += (_, _) => OpenSettings();
         menu.Items.Add(settings);
+        // Only when GitHub has a newer release, and only in the zip build:
+        // the Store updates its own copy.
+        if (_updater?.MenuTitle is { } title)
+        {
+            var update = new MenuItem { Header = title };
+            update.Click += (_, _) => _updater.BeginFromMenu();
+            menu.Items.Add(update);
+        }
         menu.Items.Add(new Separator());
         var quit = new MenuItem { Header = "Quit Pauselet" };
         quit.Click += (_, _) => _quit();
@@ -201,6 +214,24 @@ internal sealed class TrayController : IDisposable
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
+    }
+
+    // MARK: - Update window
+
+    private void OpenUpdate()
+    {
+        _flyout?.CloseSafely();
+        if (_updater is null) return;
+        if (_updateWindow is { IsVisible: true })
+        {
+            _updateWindow.Activate();
+            return;
+        }
+        _updateWindow = new UpdateWindow(_updater);
+        _updateWindow.Closed += (_, _) => _updateWindow = null;
+        _updateWindow.Show();
+        _updateWindow.Activate();
+        Log.Line("update window shown");
     }
 
     public void Dispose()

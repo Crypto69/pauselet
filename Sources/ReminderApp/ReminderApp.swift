@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var music: MusicPlayer?
     private var speech: SpeechCoach?
     private var ai: AIImportController?
+    private var updates: UpdateController?
     private var tickTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
     private var activityToken: NSObjectProtocol?
@@ -59,6 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // reviewed without driving the menu bar by hand.
         if SnapshotHarness.runIfRequested() {
             NSApp.terminate(nil)
+            return
+        }
+        // `--update-selftest <dir>` runs the update path once and exits; see
+        // scripts/update_check.sh. Returns before the engine exists, so it
+        // never reads or writes the reminders.
+        if UpdateSelfTest.runIfRequested() {
             return
         }
 
@@ -101,9 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.speech = speech
         self.ai = ai
         ai.model = AIImportModel.resolve(engine.settings.aiImportModel)
+        // The direct-download build only; nil in the App Store build.
+        let updates = UpdateController.makeIfEnabled()
+        self.updates = updates
         self.statusController = StatusBarController(
-            engine: engine, overlays: overlays, music: music, speech: speech, ai: ai
+            engine: engine, overlays: overlays, music: music, speech: speech, ai: ai,
+            updates: updates
         )
+        updates?.start()
 
         // Clear the backlog *before* the first tick. Everything overdue at this
         // point fell due while the app was closed, and replaying it on launch

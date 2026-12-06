@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import ReminderCore
 import ReminderAI
+import ReminderUpdate
 
 /// Owns the menu bar item, its popover, and the settings window.
 @MainActor
@@ -17,6 +18,9 @@ final class StatusBarController: NSObject {
     private let music: MusicPlayer
     private let speech: SpeechCoach
     private let ai: AIImportController
+    /// Nil in the App Store build and when the check is turned off.
+    private let updates: UpdateController?
+    private var updateWindow: UpdateWindowPresenter?
     private var settingsWindow: NSWindow?
     private var eventMonitor: Any?
 
@@ -25,18 +29,25 @@ final class StatusBarController: NSObject {
         overlays: OverlayPresenter? = nil,
         music: MusicPlayer,
         speech: SpeechCoach,
-        ai: AIImportController
+        ai: AIImportController,
+        updates: UpdateController? = nil
     ) {
         self.engine = engine
         self.overlays = overlays
         self.music = music
         self.speech = speech
         self.ai = ai
+        self.updates = updates
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
         configureButton()
         configurePopover()
+        if let updates {
+            let presenter = UpdateWindowPresenter(updates: updates)
+            updateWindow = presenter
+            updates.showWindow = { [weak presenter] in presenter?.show() }
+        }
         refresh()
     }
 
@@ -160,6 +171,13 @@ final class StatusBarController: NSObject {
         menu.addItem(
             withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ","
         ).target = self
+        // Only when GitHub has a newer release, and only in the
+        // direct-download build: the App Store updates its own copy.
+        if let title = updates?.menuTitle {
+            menu.addItem(
+                withTitle: title, action: #selector(openUpdate), keyEquivalent: ""
+            ).target = self
+        }
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Quit Pauselet", action: #selector(quit), keyEquivalent: "q"
@@ -198,6 +216,11 @@ final class StatusBarController: NSObject {
 
     @objc private func openSettingsFromMenu() {
         openSettings()
+    }
+
+    @objc private func openUpdate() {
+        popover.close()
+        updates?.beginFromMenu()
     }
 
     // MARK: - Settings window

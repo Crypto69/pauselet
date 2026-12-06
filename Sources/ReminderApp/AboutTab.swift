@@ -89,17 +89,31 @@ struct AboutTab: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(AboutContent.origin)
 
-            Text(
-                "Everything is stored locally. There is no account and no sync. "
-                + "The only thing that ever leaves this Mac is exercise text you "
-                + "choose to interpret with your own OpenAI key — the optional "
-                + "Spotify playback drives the Spotify app on your own Mac "
-                + "through AppleScript, not through any web service."
-            )
+            Text(Self.privacy(checksForUpdates: UpdateController.isOfferedInThisBuild))
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The direct-download build also asks GitHub for newer versions; the
+    /// App Store build does not, so only that build says so.
+    static func privacy(checksForUpdates: Bool) -> String {
+        guard checksForUpdates else {
+            return "Everything is stored locally. There is no account and no sync. "
+                + "The only thing that ever leaves this Mac is exercise text you "
+                + "choose to interpret with your own OpenAI key — the optional "
+                + "Spotify playback drives the Spotify app on your own Mac "
+                + "through AppleScript, not through any web service."
+        }
+        return "Everything is stored locally. There is no account and no sync. "
+            + "The only thing that ever leaves this Mac is exercise text you "
+            + "choose to interpret with your own OpenAI key. When it starts, "
+            + "and every 12 hours after that, this copy also asks GitHub "
+            + "whether a newer Pauselet exists; that request carries nothing "
+            + "about you or your reminders. The optional Spotify playback "
+            + "drives the Spotify app on your own Mac through AppleScript, not "
+            + "through any web service."
     }
 
     private var linkRow: some View {

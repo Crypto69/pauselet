@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import ReminderCore
 import ReminderAI
+import ReminderUpdate
 
 /// Renders each UI surface to a PNG and exits.
 ///
@@ -16,6 +17,10 @@ import ReminderAI
 enum SnapshotHarness {
     /// Bitmap scale factor. 1 for documentation, 2 for App Store assets.
     private static var scale: CGFloat = 1
+
+    /// `--snapshot-only <prefix>` renders just the surfaces whose names start
+    /// with it, e.g. `update` for the update window's states.
+    private static var only: String?
 
     /// Reads the launch arguments and, if asked, renders and exits.
     /// Returns true when it handled the launch, so the app should not continue.
@@ -35,11 +40,16 @@ enum SnapshotHarness {
            let scale = Double(arguments[scaleIndex + 1]), scale > 0 {
             self.scale = CGFloat(scale)
         }
+        if let onlyIndex = arguments.firstIndex(of: "--snapshot-only"),
+           arguments.indices.contains(onlyIndex + 1) {
+            only = arguments[onlyIndex + 1]
+        }
         try? FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true
         )
 
         render(into: directory)
+        renderUpdateWindow(into: directory)
         return true
     }
 
@@ -534,12 +544,62 @@ enum SnapshotHarness {
         }
     }
 
+    /// The update window in each of its states, with release notes shaped
+    /// like a real release's: hard-wrapped paragraphs, bold and italics.
+    private static func renderUpdateWindow(into directory: URL) {
+        let notes = """
+        Four things a tester asked for after 1.2.1, all about the Critical
+        takeover and the History tab.
+
+        **A reminder can be silent.** The Sound list in a reminder's editor now has
+        a **None** row beside Default and the named sounds.
+
+        **The takeover can hold the screen.** Under the countdown, **Can be
+        dismissed** offers three levels: *Any time*, *Only snoozed until the timer
+        ends*, and *Not until the timer ends*.
+
+        - History stops ticking.
+        - Windows keeps time through sleep.
+        """
+        let offer = UpdateOffer(
+            version: "1.4.0",
+            notes: notes,
+            releasePage: URL(string: "https://github.com/Crypto69/pauselet/releases/tag/v1.4.0")!,
+            asset: UpdateAsset(
+                name: UpdateFeed.macAssetName,
+                url: URL(string: "https://github.com/Crypto69/pauselet/releases/download/v1.4.0/Pauselet-macOS.zip")!,
+                size: 4_065_375,
+                sha256: String(repeating: "0", count: 64)
+            )
+        )
+        let app = URL(fileURLWithPath: "/tmp/Pauselet.app")
+        let states: [(String, UpdateOffer?, UpdateController.Phase)] = [
+            ("update-available", offer, .available),
+            ("update-downloading", offer, .downloading(received: 1_734_000, total: 4_065_375)),
+            ("update-verifying", offer, .verifying),
+            ("update-ready", offer, .ready(app: app)),
+            ("update-failed", offer, .failed(
+                "The download did not match the checksum GitHub published, so it was deleted."
+            )),
+            ("update-newest", nil, .idle),
+        ]
+        for (name, offer, phase) in states {
+            snapshot(
+                UpdateView(updates: .previewing(offer: offer, phase: phase)),
+                size: NSSize(width: 460, height: offer == nil ? 120 : 440),
+                named: name,
+                into: directory
+            )
+        }
+    }
+
     private static func snapshot<V: View>(
         _ view: V,
         size: NSSize,
         named name: String,
         into directory: URL
     ) {
+        if let only, !name.hasPrefix(only) { return }
         let hosting = NSHostingView(
             rootView: view.frame(width: size.width, height: size.height)
         )
@@ -560,6 +620,10 @@ enum SnapshotHarness {
         // Position away from the screen edges. A window partly offscreen is
         // captured with the offscreen part blank.
         window.setFrameOrigin(NSPoint(x: 100, y: 100))
+        // One level below the desktop picture: still composited, so the
+        // window capture below sees it, but never drawn in front of whoever
+        // is using the Mac while snapshots render.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.orderFrontRegardless()
 
         // Give SwiftUI turns of the run loop to lay out and draw before
