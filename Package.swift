@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "ReminderCore", targets: ["ReminderCore"]),
         .library(name: "ReminderUI", targets: ["ReminderUI"]),
         .library(name: "ReminderAI", targets: ["ReminderAI"]),
+        .library(name: "ReminderUpdate", targets: ["ReminderUpdate"]),
         .executable(name: "ReminderApp", targets: ["ReminderApp"]),
     ],
     targets: [
@@ -36,9 +37,17 @@ let package = Package(
             dependencies: ["ReminderCore"],
             path: "Sources/ReminderAI"
         ),
+        // The update check: reads the GitHub release feed and downloads the
+        // newer build. The second route off the machine, kept apart for the
+        // same reason as ReminderAI. Only the direct-download Mac build turns
+        // it on; the App Store build updates through the store.
+        .target(
+            name: "ReminderUpdate",
+            path: "Sources/ReminderUpdate"
+        ),
         .executableTarget(
             name: "ReminderApp",
-            dependencies: ["ReminderCore", "ReminderUI", "ReminderAI"],
+            dependencies: ["ReminderCore", "ReminderUI", "ReminderAI", "ReminderUpdate"],
             path: "Sources/ReminderApp",
             resources: [.process("Resources")]
         ),
@@ -53,13 +62,18 @@ let package = Package(
         // PAUSELET_VISUAL_TESTS=1 (see scripts/visual_tests.sh).
         .testTarget(
             name: "ReminderAppTests",
-            dependencies: ["ReminderApp", "ReminderCore", "ReminderAI"],
+            dependencies: ["ReminderApp", "ReminderCore", "ReminderAI", "ReminderUpdate"],
             path: "Tests/ReminderAppTests"
         ),
         .testTarget(
             name: "ReminderAITests",
             dependencies: ["ReminderAI"],
             path: "Tests/ReminderAITests"
+        ),
+        .testTarget(
+            name: "ReminderUpdateTests",
+            dependencies: ["ReminderUpdate"],
+            path: "Tests/ReminderUpdateTests"
         ),
     ],
     // The code predates Swift 6 strict concurrency; keep the language mode it

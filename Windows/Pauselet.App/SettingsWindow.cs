@@ -1178,10 +1178,17 @@ internal sealed class SettingsWindow : Window
             "medication, or call their mum every Sunday."
         );
         stack.Children.Add(whoFor);
+        // The zip build also asks GitHub for newer versions; the Store
+        // build does not, so only the zip build says so.
         var localOnly = SecondaryText(
             "Everything is stored locally. There is no account and no sync. " +
             "The only thing that ever leaves this PC is exercise text you " +
-            "choose to interpret with your own OpenAI key."
+            "choose to interpret with your own OpenAI key." +
+            (PackageInfo.IsPackaged
+                ? ""
+                : " When it starts, and every 12 hours after that, this copy also " +
+                  "asks GitHub whether a newer Pauselet exists; that request " +
+                  "carries nothing about you or your reminders.")
         );
         localOnly.Margin = new Thickness(0, 10, 0, 0);
         stack.Children.Add(localOnly);
@@ -1300,7 +1307,7 @@ internal sealed class SettingsWindow : Window
     /// the asset is missing — the caller falls back to a glyph, as the Mac
     /// About tab does.
     /// </summary>
-    private static ImageSource? LoadAppIcon()
+    internal static ImageSource? LoadAppIcon()
     {
         try
         {

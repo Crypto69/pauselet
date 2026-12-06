@@ -44,6 +44,21 @@ popover: **30 minutes**, **1 hour**, **2 hours**, or **indefinitely**, plus
 Settings and Quit. While paused, the popover shows how long is left before
 reminders resume.
 
+When a newer version is out, the quick menu also shows **Update to x.y.z…**
+under Settings. It opens a window with what is new and downloads the update. On
+the Mac it checks the download's checksum and signature, then shows the new
+Pauselet in Finder for you to drag into Applications. On Windows it checks the
+zip's checksum and shows it in Explorer for you to extract. The app never
+replaces itself. This is only in the copies downloaded from GitHub: the App
+Store and Microsoft Store versions update through their stores.
+
+To find out, Pauselet asks GitHub for the latest release when it starts and
+every 12 hours after that. The request carries nothing about you or your
+reminders. To turn it off, run
+`defaults write com.pauselet.pauselet CheckForUpdates -bool false` on the Mac,
+or set the DWORD `HKCU\Software\Pauselet\CheckForUpdates` to `0` on Windows,
+then restart Pauselet.
+
 Pauselet lives only in the menu bar — there is no Dock icon and no
 app-switcher entry.
 
@@ -393,13 +408,15 @@ bar by hand.
 |---|---|
 | `Sources/ReminderCore` | Models, scheduling, persistence, the exercise timeline and the text importer. Pure Foundation, no UI, no network |
 | `Sources/ReminderUI` | SwiftUI pieces shared between the Mac and iOS apps |
-| `Sources/ReminderAI` | The optional OpenAI path and the keychain store — the only code with a route off the machine |
+| `Sources/ReminderAI` | The optional OpenAI path and the keychain store |
+| `Sources/ReminderUpdate` | The update check: reads GitHub's release feed and downloads the newer zip (direct-download Mac build only) |
 | `Sources/ReminderApp` | The macOS app: menu bar, overlays, notifications, settings, speech |
 | `iOS/` | The iOS app, consuming the shared core as a local package |
 | `Windows/` | A C# port of the core and a WPF shell, kept byte-compatible with the Mac's data file |
 
 `ReminderCore` deliberately has no network path. Anything that leaves the
-machine lives in `ReminderAI`, so the boundary is easy to audit.
+machine lives in `ReminderAI` or `ReminderUpdate`, so the boundary is easy to
+audit.
 
 Reminders, settings and history live in a single JSON file at
 `~/Library/Application Support/Pauselet/data.json`. The Windows port reads and

@@ -49,6 +49,32 @@ suffix (`v0.0.1-test`, `v1.5.0-rc1`) is published as a prerelease for that
 reason. Do not rename the fixed-name copies: every download link out there
 would break.
 
+**The apps' update check depends on them too.** The direct-download Mac app
+and the Windows zip build read
+`https://api.github.com/repos/Crypto69/pauselet/releases/latest` at launch and
+every 12 hours. When the tag is newer than the running copy, the quick menu
+shows **Update to x.y.z…** under Settings. It downloads `Pauselet-macOS.zip` or
+`Pauselet-Windows-x64.zip` by that exact name and checks the SHA-256 that GitHub
+publishes for it. On the Mac it also checks that the app inside carries a
+Developer ID signature from the same team. Every copy already installed looks
+for these names, so renaming them would leave every user without updates, and
+the error would be invisible. The rest of the contract:
+
+- The tag is the version (`v1.4.0`), compared number by number.
+- Drafts and prereleases are never offered; `latest` leaves them out.
+- A release whose file has not finished uploading is skipped until the next
+  check, so there is no harm in a release existing for a minute without assets.
+- The window shows the section under `## What's new…` in the release notes
+  (`docs/release-notes/<v>.md`), up to the next `##` heading.
+- The App Store and Microsoft Store builds have no update check; the stores
+  update them.
+
+`SIGN_IDENTITY=<Developer ID hash> ./scripts/update_check.sh` runs the Mac
+path end to end against made-up feeds, offline: a signed 99.0.0 is accepted, a
+wrong checksum and an ad-hoc signed impostor are refused. `REAL_FEED=1` adds a
+copy stamped 1.0.0 reading the real feed, which downloads and checks the newest
+real release.
+
 Each platform runs its own suite before building — `swift test`, `dotnet test`
 and `PauseletTests` on a simulator — and the release job needs all three, so a
 red suite anywhere means no release rather than a partial one.

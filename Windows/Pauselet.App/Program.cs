@@ -171,8 +171,20 @@ public static class Program
         _engine = engine;
         _overlays = overlays;
         _notifier = notifier;
-        _tray = new TrayController(engine, overlays, Quit);
+        // The zip build only; null in the Store build.
+        var updater = Updater.CreateIfEnabled();
+        _tray = new TrayController(engine, overlays, Quit, updater);
         Log.Line("startup: tray created");
+        updater?.Start();
+        // `--show-update` checks at once and does what the menu item does,
+        // for testing without clicking through the tray.
+        if (updater is not null && args.Contains("--show-update"))
+        {
+            _ = ShowUpdateNowAsync(updater);
+        }
+        // An update is run from wherever the person unzipped it, so launch
+        // at login follows the copy that is running now.
+        LaunchAtLogin.FollowThisCopy();
 
         // Clear the backlog *before* the first tick. Everything overdue at
         // this point fell due while the app was closed, and replaying it on
@@ -195,6 +207,20 @@ public static class Program
         if (args.Contains("--open-settings") || _launchKind == LaunchKind.Interactive)
         {
             _tray.OpenSettings();
+        }
+    }
+
+    private static async Task ShowUpdateNowAsync(Updater updater)
+    {
+        try
+        {
+            await updater.CheckAsync();
+            if (updater.Offer is null) Log.Line("--show-update: nothing newer on offer");
+            updater.BeginFromMenu();
+        }
+        catch (Exception exception)
+        {
+            Log.Error("--show-update", exception);
         }
     }
 

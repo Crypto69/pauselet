@@ -66,6 +66,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key>
   <string>Pauselet uses this to start your chosen Spotify playlist when a reminder fires.</string>
   <key>NSHumanReadableCopyright</key><string>Local-only reminder app.</string>
+  <!-- Turns on "Update to x.y.z…" in the quick menu: the app reads this
+       release feed every 12 hours. Only this direct-download build has the
+       key; build_appstore.sh leaves it out, because the App Store updates its
+       own copy and forbids an app fetching its own updates. -->
+  <key>PauseletUpdateFeed</key>
+  <string>https://api.github.com/repos/Crypto69/pauselet/releases/latest</string>
 </dict>
 </plist>
 PLIST
