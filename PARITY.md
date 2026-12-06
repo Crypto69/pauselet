@@ -56,6 +56,7 @@ risk.
 | Countdown finishes the takeover by itself | ✅ | ✅ | ✅ *VM-checked 2026-11-12* |
 | Takeover held until the timer ends (snooze-only / locked, Esc held to leave) | ✅ | ✅ *in-app only, by design; the handed-off notification drops its Done button* | ✅ *VM-checked 2026-11-12* |
 | History "when" column static, refreshed by the minute | ✅ | ✅ | ➖ *already static* |
+| "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* |
 | Music / Spotify | ✅ | ➖ *by design* | ➖ *deferred to v2* |
 
 ✅ done ⚠️ partial ❌ missing ➖ deliberately out of scope · *unseen* = built and compiling, never run
