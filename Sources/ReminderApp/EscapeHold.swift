@@ -6,7 +6,8 @@ import ReminderCore
 /// Key events arrive as `began()` and `ended()`; the hold is measured from
 /// the wall clock on a short timer so a progress bar can fill, and
 /// `onComplete` fires once when the full time has been held. Letting go
-/// early resets it. Kept apart from `NSEvent` so a test can drive it.
+/// early resets it. Kept apart from `NSEvent`, and given its clock, so a
+/// test can drive it without racing the timer.
 @MainActor
 final class EscapeHold: ObservableObject {
     /// 0 while not holding, 1 the moment the exit fires.
@@ -15,9 +16,15 @@ final class EscapeHold: ObservableObject {
     var onComplete: (() -> Void)?
     private var startedAt: Date?
     private var timer: Timer?
+    /// The wall clock; a test passes its own.
+    private let now: () -> Date
 
-    init(holdSeconds: TimeInterval = Scheduler.emergencyExitHoldSeconds) {
+    init(
+        holdSeconds: TimeInterval = Scheduler.emergencyExitHoldSeconds,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.holdSeconds = max(0.05, holdSeconds)
+        self.now = now
     }
 
     var isHolding: Bool { startedAt != nil }
@@ -25,7 +32,7 @@ final class EscapeHold: ObservableObject {
     /// A key-down. Key repeat sends many; only the first starts the clock.
     func began() {
         guard startedAt == nil else { return }
-        startedAt = Date()
+        startedAt = now()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
@@ -41,9 +48,11 @@ final class EscapeHold: ObservableObject {
         progress = 0
     }
 
-    private func tick() {
+    /// What the timer does every 50 ms: measure the hold against the clock.
+    /// Internal so a test can call it at the moments it chooses.
+    func tick() {
         guard let startedAt else { return }
-        progress = min(1, Date().timeIntervalSince(startedAt) / holdSeconds)
+        progress = min(1, now().timeIntervalSince(startedAt) / holdSeconds)
         if progress >= 1 {
             let complete = onComplete
             ended()
