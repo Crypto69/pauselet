@@ -20,7 +20,9 @@ import ReminderUI
 /// between exercises.
 struct TakeoverView: View {
     let item: AppModel.TakeoverItem
-    let onAction: (AppModel.TakeoverAction) -> Void
+    /// The answer, and whether the person gave it (false when the countdown
+    /// finished the takeover by itself).
+    let onAction: (AppModel.TakeoverAction, _ byPerson: Bool) -> Void
 
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var engine: ReminderEngine
@@ -40,7 +42,7 @@ struct TakeoverView: View {
         item: AppModel.TakeoverItem,
         settings: ReminderCore.Settings,
         speech: SpeechCoach,
-        onAction: @escaping (AppModel.TakeoverAction) -> Void
+        onAction: @escaping (AppModel.TakeoverAction, _ byPerson: Bool) -> Void
     ) {
         self.item = item
         self.onAction = onAction
@@ -215,7 +217,7 @@ struct TakeoverView: View {
                     Button {
                         guard canFinish else { return }
                         coach.shutDown()
-                        onAction(.complete)
+                        onAction(.complete, true)
                     } label: {
                         buttonLabel(doneTitle, locked: !canFinish)
                     }
@@ -226,7 +228,7 @@ struct TakeoverView: View {
                     Button {
                         guard canSnooze else { return }
                         coach.shutDown()
-                        onAction(.snooze)
+                        onAction(.snooze, true)
                     } label: {
                         buttonLabel("Snooze", locked: !canSnooze)
                     }
@@ -300,7 +302,7 @@ struct TakeoverView: View {
                         )
                         guard !Task.isCancelled else { return }
                         coach.shutDown()
-                        onAction(.complete)
+                        onAction(.complete, false)
                     }
                 }
             }

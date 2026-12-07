@@ -52,6 +52,14 @@ zip's checksum and shows it in Explorer for you to extract. The app never
 replaces itself. This is only in the copies downloaded from GitHub: the App
 Store and Microsoft Store versions update through their stores.
 
+The App Store and Microsoft Store versions may, now and then, ask for a
+rating: the store's own small window, a moment after you press Done on a
+Critical break or an exercise session (not when one finishes by itself).
+Never while a reminder is on screen, not until
+you have completed at least 20 reminders on 5 different days, at most once
+per version, and never within 120 days of the last time. The copies
+downloaded from GitHub never ask.
+
 To find out, Pauselet asks GitHub for the latest release when it starts and
 every 12 hours after that. The request carries nothing about you or your
 reminders. To turn it off, run
@@ -401,6 +409,13 @@ Two launch flags help when working on the UI: `--open-settings` opens the
 Settings window straight after launch, and `--snapshot <dir>` renders every
 surface to PNGs and exits, so layout can be reviewed without driving the menu
 bar by hand.
+
+`--rating-selftest` asks the store for its rating window once and exits,
+without starting the reminders. A development build always shows it and
+submits nothing, which is the way to see it before a release. Setting
+`PAUSELET_RATING_PROMPT=always` makes a build ask after every finished
+takeover instead of waiting until it has been earned; `=off` stops a store
+build asking at all.
 
 ## Layout
 

@@ -68,6 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UpdateSelfTest.runIfRequested() {
             return
         }
+        // `--rating-selftest` requests the store's rating sheet once and
+        // exits, likewise before the engine exists.
+        if RatingRequest.runSelfTestIfRequested() {
+            return
+        }
 
         let notifier = NotificationPresenter()
         let music = MusicPlayer()
@@ -90,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.engine = engine
         notifier.music = music
         overlays.engine = engine
+        // The App Store build only; nil in the direct-download build.
+        overlays.rating = RatingRequest.makeIfEnabled()
         notifier.configure()
 
         // Opt out of App Nap for the timers only: a napped menu bar app gets

@@ -1,8 +1,12 @@
 import SwiftUI
+import StoreKit
 import ReminderCore
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    /// The App Store's own rating sheet. It may show nothing: the system
+    /// allows three a year, and none if the person turned them off.
+    @Environment(\.requestReview) private var requestReview
 
     var body: some View {
         TabView {
@@ -32,8 +36,8 @@ struct RootView: View {
                 item: item,
                 settings: model.engine.settings,
                 speech: model.speech
-            ) { action in
-                model.acknowledgeTakeover(item, action: action)
+            ) { action, byPerson in
+                model.acknowledgeTakeover(item, action: action, byPerson: byPerson)
             }
             // A cover gets a fresh environment; the takeover's coach needs the
             // model (to know when the app leaves the foreground) and the
@@ -41,6 +45,9 @@ struct RootView: View {
             .environmentObject(model)
             .environmentObject(model.engine)
             .environmentObject(model.speech)
+        }
+        .onChange(of: model.ratingRequests) {
+            requestReview()
         }
     }
 }

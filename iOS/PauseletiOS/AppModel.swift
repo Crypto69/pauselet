@@ -31,6 +31,9 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// no key stored the importer uses the local parser and the app makes no
     /// network requests at all.
     let ai: AIImportController
+    /// Decides when a finished takeover may be followed by the App Store's
+    /// rating sheet (see `RatingPrompt` in the core).
+    let rating: RatingPrompter
 
     // MARK: - In-app surfaces
 
@@ -73,6 +76,10 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// Whether the scene is frontmost; the notification delegate consults this
     /// to decide between a system banner and the in-app surface.
     @Published private(set) var isActive = false
+    /// Counts up each time the rating sheet should be requested. `RootView`
+    /// watches it, because the request is made through the view's
+    /// environment.
+    @Published private(set) var ratingRequests = 0
 
     /// Takeovers that fired while another takeover was up. Only honoured while
     /// fresh — see `ReminderEngine.shouldPresentQueued`.
@@ -108,6 +115,14 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         self.alarms = CriticalAlarmController(engine: engine)
         self.speech = SpeechCoach()
         self.ai = AIImportController()
+        // Every iOS build comes from the App Store (or TestFlight, where the
+        // system never shows the sheet).
+        self.rating = RatingPrompter(
+            mode: RatingPrompter.mode(isStoreBuild: true),
+            version: Bundle.main.object(
+                forInfoDictionaryKey: "CFBundleShortVersionString"
+            ) as? String ?? ""
+        )
         super.init()
         ai.model = AIImportModel.resolve(engine.settings.aiImportModel)
         engine.setPresenter(self)
@@ -391,7 +406,9 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         case snooze
     }
 
-    func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction) {
+    /// - Parameter byPerson: False when the countdown finished the takeover
+    ///   by itself, which may have happened with nobody there.
+    func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction, byPerson: Bool = true) {
         if !item.isPreview {
             switch action {
             case .complete: engine.complete(id: item.reminder.id)
@@ -401,6 +418,24 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         }
         advanceTakeoverQueue(afterAcknowledging: item.reminder.id)
         setNeedsReschedule()
+        // The person tapped Done on a break or an exercise session here in
+        // the app, and nothing queued took its place: the one moment a
+        // rating may be asked for. Answers given on the Lock Screen never
+        // reach this, and neither does a takeover that finished by itself.
+        if byPerson, !item.isPreview, action == .complete, takeover == nil {
+            rating.takeoverFinished(
+                events: engine.events,
+                unless: { [weak self] in
+                    guard let self else { return true }
+                    return !self.isActive || self.takeover != nil || self.subtleCard != nil
+                },
+                ask: { [weak self] in
+                    guard let self else { return false }
+                    self.ratingRequests += 1
+                    return true
+                }
+            )
+        }
     }
 
     /// Closes the takeover and shows the next queued one that is still fresh.
