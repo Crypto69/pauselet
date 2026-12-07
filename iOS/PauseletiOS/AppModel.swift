@@ -406,7 +406,9 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         case snooze
     }
 
-    func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction) {
+    /// - Parameter byPerson: False when the countdown finished the takeover
+    ///   by itself, which may have happened with nobody there.
+    func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction, byPerson: Bool = true) {
         if !item.isPreview {
             switch action {
             case .complete: engine.complete(id: item.reminder.id)
@@ -416,15 +418,16 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         }
         advanceTakeoverQueue(afterAcknowledging: item.reminder.id)
         setNeedsReschedule()
-        // A break or an exercise session just finished here in the app, and
-        // nothing queued took its place: the one moment a rating may be
-        // asked for. Answers given on the Lock Screen never reach this.
-        if !item.isPreview, action == .complete, takeover == nil {
+        // The person tapped Done on a break or an exercise session here in
+        // the app, and nothing queued took its place: the one moment a
+        // rating may be asked for. Answers given on the Lock Screen never
+        // reach this, and neither does a takeover that finished by itself.
+        if byPerson, !item.isPreview, action == .complete, takeover == nil {
             rating.takeoverFinished(
                 events: engine.events,
                 unless: { [weak self] in
                     guard let self else { return true }
-                    return !self.isActive || self.takeover != nil
+                    return !self.isActive || self.takeover != nil || self.subtleCard != nil
                 },
                 ask: { [weak self] in
                     guard let self else { return false }

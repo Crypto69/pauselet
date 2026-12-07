@@ -122,10 +122,9 @@ internal sealed class RatingRequest
             return;
         }
         _asking = true;
-        // Recorded before the Store answers: however the request ends, this
-        // version has had its turn. A failure is not retried at the next
-        // takeover; the next version asks again.
-        _prompter.RecordAsked();
+        // Recorded once the Store has answered, by what it says happened:
+        // only a dialog that was shown spends the 120 days.
+        var shown = false;
         Window? owner = null;
         try
         {
@@ -153,14 +152,17 @@ internal sealed class RatingRequest
             Log.Line("rating: asking the Store for its rating dialog");
             var result = await context.RequestRateAndReviewAppAsync();
             Log.Line($"rating: the Store answered {result.Status}");
-            if (result.Status == StoreRateAndReviewStatus.Succeeded)
-            {
-                _prompter.RecordRated();
-            }
-            else if (result.ExtendedError is { } error)
+            if (result.ExtendedError is { } error)
             {
                 Log.Line($"rating: {error.GetType().Name} 0x{error.HResult:X8} {error.Message}");
             }
+            // Succeeded: rated. CanceledByUser: the person saw the dialog,
+            // or Microsoft's sign-in in front of it, and closed it. Either
+            // way somebody was asked. NetworkError and Error: nobody was.
+            shown = result.Status is StoreRateAndReviewStatus.Succeeded
+                or StoreRateAndReviewStatus.CanceledByUser;
+            if (shown) _prompter.RecordAsked();
+            if (result.Status == StoreRateAndReviewStatus.Succeeded) _prompter.RecordRated();
         }
         catch (Exception exception)
         {
@@ -170,6 +172,7 @@ internal sealed class RatingRequest
         }
         finally
         {
+            if (!shown) _prompter.RecordAttempt();
             owner?.Close();
             _asking = false;
         }

@@ -368,6 +368,10 @@ Invoke-CommandInDesktopPackage -PackageFamilyName ChristianVenter.Pauselet_gwv76
       Critical takeover with Done brings the dialog up about 1.5 s later,
       once; `rating.json` appears beside `data.json`; finishing another
       takeover does not ask again.
+- [ ] A takeover that finishes by itself (auto-finish), or is left by
+      holding Escape, never brings the dialog up.
+- [ ] Offline: the Store answers `NetworkError`; `rating.json` holds the
+      version but no `lastAskedAt`, and the next takeover does not ask.
 
 ---
 

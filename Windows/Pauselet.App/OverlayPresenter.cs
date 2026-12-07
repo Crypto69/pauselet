@@ -65,7 +65,8 @@ internal sealed class OverlayPresenter : IReminderPresenting
             if (value is not null)
             {
                 value.IsInterrupting = () =>
-                    _criticalWindows.Count > 0 || _warningCard is not null;
+                    _criticalWindows.Count > 0 || _warningCard is not null
+                    || _subtleCard is not null;
             }
         }
     }
@@ -284,7 +285,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
                 playsChime: settings.PlaysSound(reminder),
                 isPreview: isPreview,
                 deadline: _criticalDeadline,
-                onComplete: () => CompleteCritical(reminder, isPreview),
+                onComplete: byPerson => CompleteCritical(reminder, isPreview, byPerson),
                 onSnooze: () =>
                 {
                     if (!isPreview) Engine?.Snooze(reminder.Id);
@@ -317,14 +318,18 @@ internal sealed class OverlayPresenter : IReminderPresenting
 
     /// <summary>
     /// Done, from the button, Return, or the countdown finishing by itself.
+    /// <paramref name="byPerson"/> is false for the countdown's own finish and
+    /// for an Escape hold that outlived the timer.
     /// </summary>
-    private void CompleteCritical(Reminder reminder, bool isPreview)
+    private void CompleteCritical(Reminder reminder, bool isPreview, bool byPerson)
     {
         if (!isPreview) Engine?.Complete(reminder.Id);
         AdvanceCritical(reminder.Id);
-        // A break or an exercise session just finished, and nothing queued
-        // took its place: the one moment a rating may be asked for.
-        if (!isPreview && _criticalWindows.Count == 0 && Engine is { } engine)
+        // The person pressed Done on a break or an exercise session, and
+        // nothing queued took its place: the one moment a rating may be
+        // asked for. A takeover that finished by itself may have done so on
+        // an empty desk.
+        if (byPerson && !isPreview && _criticalWindows.Count == 0 && Engine is { } engine)
         {
             Rating?.TakeoverFinished(engine.Events);
         }
@@ -350,7 +355,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
                 playsChime: settings.PlaysSound(reminder),
                 isPreview: isPreview,
                 deadline: _criticalDeadline,
-                onComplete: () => CompleteCritical(reminder, isPreview),
+                onComplete: byPerson => CompleteCritical(reminder, isPreview, byPerson),
                 onSnooze: () =>
                 {
                     if (!isPreview) Engine?.Snooze(reminder.Id);

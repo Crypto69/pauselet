@@ -36,7 +36,8 @@ internal sealed class CriticalOverlayWindow : Window
 {
     private readonly Reminder _reminder;
     private readonly System.Drawing.Rectangle _bounds;
-    private readonly Action _onComplete;
+    /// <summary>Done; the flag says whether the person pressed it.</summary>
+    private readonly Action<bool> _onComplete;
     private readonly Action _onSnooze;
     /// <summary>
     /// Whether the countdown chimes at zero: sounds on, and the reminder not
@@ -159,7 +160,7 @@ internal sealed class CriticalOverlayWindow : Window
         bool playsChime,
         bool isPreview,
         DateTime deadline,
-        Action onComplete,
+        Action<bool> onComplete,
         Action onSnooze,
         Action onDismiss)
     {
@@ -367,7 +368,7 @@ internal sealed class CriticalOverlayWindow : Window
             // be left by Return or S while its timer runs.
             case Key.Enter when CanFinish:
                 e.Handled = true;
-                Acknowledge(_onComplete);
+                Acknowledge(() => _onComplete(true));
                 break;
             case Key.S when CanSnooze:
                 e.Handled = true;
@@ -436,7 +437,7 @@ internal sealed class CriticalOverlayWindow : Window
                 // The one way out before the timer ends, recorded as
                 // dismissed so History shows the lock was overridden. A hold
                 // that outlived the timer is a finish: the activity elapsed.
-                Acknowledge(CanFinish ? _onComplete : _onDismiss);
+                Acknowledge(CanFinish ? () => _onComplete(false) : _onDismiss);
             }
         };
         _escapeTimer.Start();
@@ -1191,7 +1192,7 @@ internal sealed class CriticalOverlayWindow : Window
             DoneButtonText(), PrimaryButtonBrush, PrimaryButtonTextBrush,
             minWidth: 148
         );
-        _doneButton.Click += (_, _) => { if (CanFinish) Acknowledge(_onComplete); };
+        _doneButton.Click += (_, _) => { if (CanFinish) Acknowledge(() => _onComplete(true)); };
         row.Children.Add(_doneButton);
 
         SyncButtons();
@@ -1230,7 +1231,7 @@ internal sealed class CriticalOverlayWindow : Window
         {
             _autoFinishTimer?.Stop();
             _autoFinishTimer = null;
-            Acknowledge(_onComplete);
+            Acknowledge(() => _onComplete(false));
         };
         _autoFinishTimer.Start();
     }

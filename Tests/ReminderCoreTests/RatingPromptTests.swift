@@ -146,9 +146,15 @@ final class RatingPromptTests: XCTestCase {
 
     // MARK: - After a takeover
 
-    private func settle() async {
-        for _ in 0..<20 { await Task.yield() }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+    /// Waits until the prompter has finished with its request, with a
+    /// ceiling far above anything a busy CI runner needs. No fixed sleep:
+    /// the outcome is waited for, not guessed.
+    private func settle(_ prompter: RatingPrompter, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(5)
+        while prompter.isWaiting, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(prompter.isWaiting, "the request never finished", file: file, line: line)
     }
 
     func testAFinishedTakeoverAsksAMomentLaterAndOnlyOnce() async {
@@ -163,12 +169,12 @@ final class RatingPromptTests: XCTestCase {
         // Never in the same breath as the takeover closing.
         XCTAssertEqual(asked, 0)
         XCTAssertNil(prompter.record.lastAskedVersion)
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 1)
         XCTAssertEqual(prompter.record.lastAskedVersion, "1.5.0")
 
         prompter.takeoverFinished(events: events, after: 0) { asked += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 1)
     }
 
@@ -179,7 +185,7 @@ final class RatingPromptTests: XCTestCase {
         )
         var asked = 0
         prompter.takeoverFinished(events: completions(5, overDays: 5), after: 0) { asked += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 0)
     }
 
@@ -195,13 +201,13 @@ final class RatingPromptTests: XCTestCase {
         var interrupted = true
 
         prompter.takeoverFinished(events: events, after: 0, unless: { interrupted }) { asked += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 0)
         XCTAssertNil(prompter.record.lastAskedVersion)
 
         interrupted = false
         prompter.takeoverFinished(events: events, after: 0, unless: { interrupted }) { asked += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 1)
     }
 
@@ -216,12 +222,12 @@ final class RatingPromptTests: XCTestCase {
         var attempts = 0
 
         prompter.takeoverFinished(events: events, after: 0) { attempts += 1; return false }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(attempts, 1)
         XCTAssertNil(prompter.record.lastAskedVersion)
 
         prompter.takeoverFinished(events: events, after: 0) { attempts += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(attempts, 2)
         XCTAssertEqual(prompter.record.lastAskedVersion, "1.5.0")
     }
@@ -231,7 +237,7 @@ final class RatingPromptTests: XCTestCase {
         var asked = 0
         prompter.takeoverFinished(events: [], after: 0.02) { asked += 1; return true }
         prompter.takeoverFinished(events: [], after: 0.02) { asked += 1; return true }
-        await settle()
+        await settle(prompter)
         XCTAssertEqual(asked, 1)
     }
 

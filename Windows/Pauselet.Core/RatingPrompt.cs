@@ -12,9 +12,10 @@ namespace Pauselet.Core;
 /// limits how often it may be shown, so the restraint is all here: rarely,
 /// and only to someone the app is evidently working for.
 ///
-/// The moment is chosen by the caller: straight after a takeover ends in
-/// Done, when an exercise session or a Critical break has just been finished.
-/// Never while a reminder is demanding attention.
+/// The moment is chosen by the caller: straight after the person presses
+/// Done on a takeover, when an exercise session or a Critical break has just
+/// been finished. Not when a takeover finishes by itself, which may be on an
+/// empty desk, and never while a reminder is on screen.
 /// </summary>
 public static class RatingPrompt
 {
@@ -34,7 +35,7 @@ public static class RatingPrompt
     /// How long after the takeover closes before the request is made, so the
     /// screen is handed back first and the dialog arrives on its own.
     /// </summary>
-    public static readonly TimeSpan DelayAfterTakeover = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan DelayAfterTakeover = TimeSpan.FromSeconds(1.5);
 
     /// <summary>
     /// What has been asked so far. Kept outside <c>data.json</c>: it is not
@@ -104,12 +105,14 @@ public enum RatingPromptMode
 
 /// <summary>
 /// Holds the rule and its record for one running app. The shell asks
-/// <see cref="ShouldAsk"/> when a takeover ends in Done, and calls
-/// <see cref="RecordAsked"/> at the moment it hands the request to the Store.
+/// <see cref="ShouldAsk"/> when a takeover ends in Done, and records the
+/// outcome once the Store has answered: <see cref="RecordAsked"/> when the
+/// dialog was shown, <see cref="RecordAttempt"/> when the Store could not
+/// show it.
 ///
-/// The two are separate because the request is made a moment later and may
-/// be called off (another takeover came up); only a request that was really
-/// made should use up this version's turn.
+/// Only a dialog that was really shown spends the 120 days. One the Store
+/// could not show (offline, an error) spends this version's turn and nothing
+/// more, so the next version may ask again.
 ///
 /// The record lives in <c>rating.json</c> beside <c>data.json</c>. A file
 /// that cannot be read counts as nothing asked yet; one that cannot be
@@ -171,6 +174,17 @@ public sealed class RatingPrompter
     public void RecordAsked()
     {
         Record = Record with { LastAskedVersion = _version, LastAskedAt = _now().RoundedToSecond() };
+        Save();
+    }
+
+    /// <summary>
+    /// The Store could not show the dialog. This version does not try again,
+    /// which would mean an error after every takeover, but the 120 days are
+    /// not spent: nobody was asked.
+    /// </summary>
+    public void RecordAttempt()
+    {
+        Record = Record with { LastAskedVersion = _version };
         Save();
     }
 

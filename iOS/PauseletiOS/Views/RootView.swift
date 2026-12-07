@@ -36,8 +36,8 @@ struct RootView: View {
                 item: item,
                 settings: model.engine.settings,
                 speech: model.speech
-            ) { action in
-                model.acknowledgeTakeover(item, action: action)
+            ) { action, byPerson in
+                model.acknowledgeTakeover(item, action: action, byPerson: byPerson)
             }
             // A cover gets a fresh environment; the takeover's coach needs the
             // model (to know when the app leaves the foreground) and the

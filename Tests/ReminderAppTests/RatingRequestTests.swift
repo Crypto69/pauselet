@@ -25,9 +25,15 @@ final class RatingRequestTests: XCTestCase {
         }
     }
 
-    private func settle() async {
-        for _ in 0..<20 { await Task.yield() }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+    /// Waits until the prompter has finished with its request, with a
+    /// ceiling far above anything a busy CI runner needs. No fixed sleep:
+    /// the outcome is waited for, not guessed.
+    private func settle(_ prompter: RatingPrompter, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(5)
+        while prompter.isWaiting, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(prompter.isWaiting, "the request never finished", file: file, line: line)
     }
 
     func testAFinishedTakeoverAsksTheStoreOnceItIsEarned() async {
@@ -36,13 +42,13 @@ final class RatingRequestTests: XCTestCase {
         let rating = RatingRequest(prompter: prompter) { asked += 1; return true }
 
         rating.takeoverFinished(events: Array(earned.prefix(5)), after: 0)
-        await settle()
+        await settle(rating.prompter)
         XCTAssertEqual(asked, 0)
 
         rating.takeoverFinished(events: earned, after: 0)
         // Not in the same breath as the takeover closing.
         XCTAssertEqual(asked, 0)
-        await settle()
+        await settle(rating.prompter)
         XCTAssertEqual(asked, 1)
         XCTAssertEqual(prompter.record.lastAskedVersion, "1.5.0")
     }
@@ -56,13 +62,13 @@ final class RatingRequestTests: XCTestCase {
         rating.isInterrupting = { busy }
 
         rating.takeoverFinished(events: earned, after: 0)
-        await settle()
+        await settle(rating.prompter)
         XCTAssertEqual(asked, 0)
         XCTAssertNil(prompter.record.lastAskedVersion)
 
         busy = false
         rating.takeoverFinished(events: earned, after: 0)
-        await settle()
+        await settle(rating.prompter)
         XCTAssertEqual(asked, 1)
     }
 

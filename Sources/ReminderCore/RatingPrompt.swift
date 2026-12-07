@@ -9,10 +9,11 @@ import Foundation
 /// decided here is *when to request it*, and the answer is "rarely, and only
 /// to someone the app is evidently working for".
 ///
-/// The moment is chosen by the caller: straight after a takeover ends in
-/// Done, when an exercise session or a Critical break has just been finished.
-/// Never while a reminder is demanding attention, and never from a
-/// notification, where there is no app on screen to show it in.
+/// The moment is chosen by the caller: straight after the person presses
+/// Done on a takeover, when an exercise session or a Critical break has just
+/// been finished. Not when a takeover finishes by itself, which may be on an
+/// empty desk; never while a reminder is demanding attention; and never from
+/// a notification, where there is no app on screen to show it in.
 public enum RatingPrompt {
     /// Completed reminders in History before the first request.
     public static let minimumCompletions = 20
@@ -160,6 +161,10 @@ public final class RatingPrompter {
         defaults.set(version, forKey: Self.versionKey)
         defaults.set(now(), forKey: Self.dateKey)
     }
+
+    /// Whether a request is waiting out its delay or being made. Tests wait
+    /// on this rather than on a fixed sleep.
+    public var isWaiting: Bool { pending != nil }
 
     /// A takeover was just finished with Done and nothing is queued behind
     /// it. If the rating has been earned, `ask` is called once the screen has

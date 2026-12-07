@@ -100,6 +100,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
             rating?.isInterrupting = { [weak self] in
                 guard let self else { return false }
                 return !self.criticalPanels.isEmpty || self.importantPanel != nil
+                    || self.subtlePanel != nil
             }
         }
     }
@@ -286,7 +287,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                 if let countdown = self.criticalCountdown, countdown.remaining > 0 {
                     self.dismissCritical(reminder, isPreview: isPreview)
                 } else {
-                    self.completeCritical(reminder, isPreview: isPreview)
+                    self.completeCritical(reminder, isPreview: isPreview, byPerson: false)
                 }
             }
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
@@ -319,7 +320,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                     // still on screen may finish it.
                     guard let self, let countdown, self.criticalCountdown === countdown
                     else { return }
-                    self.completeCritical(reminder, isPreview: isPreview)
+                    self.completeCritical(reminder, isPreview: isPreview, byPerson: false)
                 }
             }
         }
@@ -359,7 +360,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                 escapeHold: escapeHold,
                 isPreview: isPreview,
                 onComplete: { [weak self] in
-                    self?.completeCritical(reminder, isPreview: isPreview)
+                    self?.completeCritical(reminder, isPreview: isPreview, byPerson: true)
                 },
                 onSnooze: { [weak self] in
                     self?.snoozeCritical(reminder, isPreview: isPreview)
@@ -373,16 +374,19 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     }
 
     /// Done, from the button, Return, or the countdown finishing by itself:
-    /// one path, so the three cannot drift.
-    private func completeCritical(_ reminder: Reminder, isPreview: Bool) {
+    /// one path, so the three cannot drift. `byPerson` is false for the
+    /// countdown's own finish and for an Escape hold that outlived the timer.
+    private func completeCritical(_ reminder: Reminder, isPreview: Bool, byPerson: Bool) {
         if !isPreview { engine?.complete(id: reminder.id) }
         // Stops the music only if a reminder actually started it (or is still
         // starting it); the user's own listening is never touched.
         music.stopReminderMusic()
         advanceCritical(afterAcknowledging: reminder.id)
-        // A break or an exercise session just finished, and nothing queued
-        // took its place: the one moment a rating may be asked for.
-        if !isPreview, criticalPanels.isEmpty, let engine {
+        // The person pressed Done on a break or an exercise session, and
+        // nothing queued took its place: the one moment a rating may be
+        // asked for. A takeover that finished by itself may have done so on
+        // an empty desk.
+        if byPerson, !isPreview, criticalPanels.isEmpty, let engine {
             rating?.takeoverFinished(events: engine.events)
         }
     }

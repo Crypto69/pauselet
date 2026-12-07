@@ -192,6 +192,33 @@ public class RatingPromptTests : IDisposable
         Assert.False(later.ShouldAsk(Completions(60, days: 30)));
     }
 
+    /// <summary>
+    /// The Store could not show the dialog (offline, an error): this version
+    /// does not try again, but the next one is not held to the 120 days.
+    /// </summary>
+    [Fact]
+    public void AnAttemptTheStoreCouldNotShowSpendsOnlyThisVersion()
+    {
+        var events = Completions(30, days: 10);
+        var earlier = Now - Duration.FromDays(400);
+        Directory.CreateDirectory(_folder);
+        var first = new RatingPrompter(
+            RatingPromptMode.WhenEarned, "1.5.0", FilePath, () => earlier, Utc);
+        first.RecordAsked();
+
+        var prompter = new RatingPrompter(
+            RatingPromptMode.WhenEarned, "1.6.0", FilePath, () => Now, Utc);
+        Assert.True(prompter.ShouldAsk(events));
+        prompter.RecordAttempt();
+        Assert.Equal("1.6.0", prompter.Record.LastAskedVersion);
+        Assert.Equal(earlier, prompter.Record.LastAskedAt);
+        Assert.False(prompter.ShouldAsk(events));
+
+        var next = new RatingPrompter(
+            RatingPromptMode.WhenEarned, "1.6.1", FilePath, () => Now + Duration.FromDays(7), Utc);
+        Assert.True(next.ShouldAsk(events));
+    }
+
     [Fact]
     public void AnUnreadableFileCountsAsNothingAskedYet()
     {

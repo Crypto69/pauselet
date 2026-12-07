@@ -53,8 +53,9 @@ replaces itself. This is only in the copies downloaded from GitHub: the App
 Store and Microsoft Store versions update through their stores.
 
 The App Store and Microsoft Store versions may, now and then, ask for a
-rating: the store's own small window, a moment after you finish a Critical
-break or an exercise session. Never while a reminder is on screen, not until
+rating: the store's own small window, a moment after you press Done on a
+Critical break or an exercise session (not when one finishes by itself).
+Never while a reminder is on screen, not until
 you have completed at least 20 reminders on 5 different days, at most once
 per version, and never within 120 days of the last time. The copies
 downloaded from GitHub never ask.

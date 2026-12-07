@@ -71,34 +71,23 @@ final class RatingRequest {
 
     /// Kept alive while the sheet may be up.
     private static var requester: NSViewController?
-    private static var focus: SheetFocus?
+    private static var watch: SheetWatch?
 
-    /// Hands the request to StoreKit, and answers whether it got that far.
-    /// The store may still show nothing: it shows its sheet at most three
-    /// times a year, and never if the person has turned in-app ratings off.
+    /// Hands the request to StoreKit. Answers true once it has: the store
+    /// never says whether it showed anything (at most three sheets a year,
+    /// none if the person turned in-app ratings off), so a request made is
+    /// all there is to record.
     ///
-    /// Two things about the sheet were found by trying it (macOS 26), and
-    /// both matter to an app that lives in the menu bar:
-    ///
-    /// - It is a window of the store's own process, and it opens *behind*
-    ///   the frontmost window unless the asking app is active. So Pauselet
-    ///   activates first, as it does for a takeover, and gives up rather
-    ///   than leave a hidden sheet if macOS will not let it.
-    /// - When the sheet closes, nothing gives the keyboard back to the app
-    ///   the person was in. `SheetFocus` does.
+    /// Pauselet does not activate itself to ask. The sheet is a window of a
+    /// system process and normally comes forward by itself; when it does
+    /// not, `SheetWatch` brings it forward, and gives the keyboard back once
+    /// it has gone. Activating first was tried, and took the keyboard away
+    /// from the person for a second or more whenever the store showed
+    /// nothing, which is most of the time.
     static func askTheStore() async -> Bool {
-        let previous = NSWorkspace.shared.frontmostApplication
-        NSApp.activate(ignoringOtherApps: true)
-        for _ in 0..<20 where !NSApp.isActive {
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        guard NSApp.isActive else { return false }
-
-        focus?.stop()
-        let focus = SheetFocus(returningTo: previous)
-        self.focus = focus
-        focus.start()
-
+        watch?.stop()
+        let watch = SheetWatch()
+        self.watch = watch
         if #available(macOS 15.0, *) {
             // A controller with no window is enough: the store only needs to
             // know who is asking.
@@ -109,6 +98,7 @@ final class RatingRequest {
         } else {
             SKStoreReviewController.requestReview()
         }
+        watch.start()
         return true
     }
 
@@ -122,15 +112,13 @@ final class RatingRequest {
         Task { @MainActor in
             let before = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
             print("selftest: front app was \(before)")
-            let asked = await askTheStore()
-            print("selftest: asked the store: \(asked)")
-            guard asked else { exit(1) }
+            _ = await askTheStore()
             // Until the sheet is answered, or the store turns out to have
             // shown none.
-            while focus?.isWatching == true {
+            while watch?.isWatching == true {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
-            print("selftest: sheet shown: \(focus?.sawSheet == true)")
+            print("selftest: sheet shown: \(watch?.sawSheet == true)")
             try? await Task.sleep(nanoseconds: 500_000_000)
             let after = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
             print("selftest: front app is \(after)")
@@ -140,41 +128,54 @@ final class RatingRequest {
     }
 }
 
-/// Gives the keyboard back once the store's rating sheet has gone.
+/// Follows the store's rating sheet from the moment it is requested until it
+/// has gone, so it is never left hidden and never leaves the keyboard
+/// nowhere.
 ///
-/// Asking made Pauselet the active app, and the sheet then made the store's
-/// own process the active one. When the sheet closes that process stays
-/// "frontmost" with no window, and typing goes nowhere until something is
-/// clicked. A takeover hands focus back when it ends; this does the same for
-/// the sheet that follows it.
+/// Found by trying it on macOS 26:
 ///
-/// The sheet's process is recognised by what it does (it becomes active
-/// straight after the request) rather than by name, and watched through the
-/// window list until it has nothing left on screen.
+/// - The sheet is a window of a system process (`storeuid`, an accessory
+///   app). It usually comes to the front by itself, but once opened behind
+///   the frontmost window. A background app may bring it forward.
+/// - When the sheet closes, its process stays "frontmost" with no window,
+///   and typing goes nowhere until something is clicked.
+///
+/// The sheet is recognised by its window: one that was not on screen at the
+/// request, owned by an Apple process that is not a regular app, and not by
+/// the app that was in front. An app the person switches to is a regular
+/// app, so it is never mistaken for the sheet; it becomes where focus goes
+/// back to instead.
 @MainActor
-final class SheetFocus {
-    /// The app to give focus to: the one in front before the request, or
-    /// whichever the person has switched to since.
-    private var returnTo: NSRunningApplication?
-    private var sheetOwner: pid_t?
-    private var observer: NSObjectProtocol?
-    private var timer: Timer?
+final class SheetWatch {
+    /// How long the sheet has to appear before the request is taken to have
+    /// shown nothing. Generous: a store process that has to start first is
+    /// slow, and nothing has been taken from the person while waiting.
+    static let appearWithin: TimeInterval = 10
+    /// The longest the sheet is followed once up. Past this, whatever
+    /// happens to it is left alone.
+    static let followFor: TimeInterval = 600
+    static let pollInterval: TimeInterval = 0.2
+
     private let started = Date()
-    /// Our own windows before the request, so a sheet shown in-process (as
-    /// older systems may) is not mistaken for no sheet at all.
-    private let windowsBefore: Set<ObjectIdentifier>
+    private let own = ProcessInfo.processInfo.processIdentifier
+    private let windowsBefore: Set<CGWindowID>
+    private let previousPID: pid_t?
+    /// Where the keyboard goes when the sheet has gone: the app that was in
+    /// front at the request (Pauselet itself included), or whichever regular
+    /// app the person has switched to since.
+    private var returnTo: NSRunningApplication?
+    private var sheet: (pid: pid_t, window: CGWindowID)?
+    private var timer: Timer?
+    private var observer: NSObjectProtocol?
 
     private(set) var isWatching = false
     private(set) var sawSheet = false
 
-    /// How long the store's process has to come forward before the request
-    /// is taken to have shown nothing.
-    static let sheetGrace: TimeInterval = 1.5
-
-    init(returningTo previous: NSRunningApplication?) {
-        let own = ProcessInfo.processInfo.processIdentifier
-        returnTo = previous?.processIdentifier == own ? nil : previous
-        windowsBefore = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+    init() {
+        let previous = NSWorkspace.shared.frontmostApplication
+        returnTo = previous
+        previousPID = previous?.processIdentifier
+        windowsBefore = Set(Self.onScreenWindows().map(\.id))
     }
 
     func start() {
@@ -185,11 +186,12 @@ final class SheetFocus {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             Task { @MainActor [weak self] in self?.activated(app) }
         }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.check() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        check()
     }
 
     func stop() {
@@ -202,57 +204,82 @@ final class SheetFocus {
         observer = nil
     }
 
+    /// The person went to a regular app (or back to Pauselet) while the
+    /// sheet was pending or up: that is where focus belongs afterwards.
     private func activated(_ app: NSRunningApplication?) {
-        guard isWatching, let app,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-        if sheetOwner == nil, Date().timeIntervalSince(started) < Self.sheetGrace {
-            // The first app to come forward after the request is the one
-            // showing the sheet.
-            sheetOwner = app.processIdentifier
-            sawSheet = true
-        } else if app.processIdentifier != sheetOwner {
-            // The person went somewhere themselves: that is where focus
-            // belongs when the sheet goes.
+        guard isWatching, let app else { return }
+        if app.processIdentifier == own || app.activationPolicy == .regular {
             returnTo = app
         }
     }
 
     private func check() {
         guard isWatching else { return }
-        guard let sheetOwner else {
-            guard Date().timeIntervalSince(started) >= Self.sheetGrace else { return }
-            // No sheet from another process. Either the store showed
-            // nothing, and the activation should be undone; or it is a
-            // window of our own, and everything is already as it should be.
-            let showsOwnSheet = NSApp.windows.contains {
-                $0.isVisible && !windowsBefore.contains(ObjectIdentifier($0))
+        let elapsed = Date().timeIntervalSince(started)
+        let windows = Self.onScreenWindows()
+
+        guard let sheet else {
+            if let found = windows.first(where: isSheet) {
+                self.sheet = (found.pid, found.id)
+                sawSheet = true
+                // Behind another app's window: bring it forward. Ours is the
+                // only request on screen, so this is the sheet it asked for.
+                if windows.first?.id != found.id {
+                    NSRunningApplication(processIdentifier: found.pid)?
+                        .activate(options: [.activateIgnoringOtherApps])
+                }
+            } else if elapsed > Self.appearWithin {
+                // Nothing appeared, and nothing was taken: done.
+                stop()
             }
-            sawSheet = showsOwnSheet
-            if !showsOwnSheet, NSApp.isActive { handBack() }
-            stop()
             return
         }
-        guard !Self.hasWindowOnScreen(sheetOwner) else { return }
+
+        if windows.contains(where: { $0.id == sheet.window }) {
+            if elapsed > Self.followFor { stop() }
+            return
+        }
         // The sheet has gone. If its process is still nominally in front,
         // the keyboard is nowhere: give it back.
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == sheetOwner {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == sheet.pid {
             handBack()
         }
         stop()
     }
 
+    private func isSheet(_ window: OnScreenWindow) -> Bool {
+        guard !windowsBefore.contains(window.id),
+              window.pid != own, window.pid != previousPID,
+              let app = NSRunningApplication(processIdentifier: window.pid)
+        else { return false }
+        return app.activationPolicy != .regular
+            && app.bundleIdentifier?.hasPrefix("com.apple.") == true
+    }
+
     private func handBack() {
-        if let returnTo, !returnTo.isTerminated {
-            returnTo.activate()
-        } else {
-            NSApp.deactivate()
+        if let returnTo, returnTo.processIdentifier == own {
+            NSApp.activate(ignoringOtherApps: true)
+        } else if let returnTo, !returnTo.isTerminated {
+            returnTo.activate(options: [.activateIgnoringOtherApps])
         }
     }
 
-    private static func hasWindowOnScreen(_ pid: pid_t) -> Bool {
-        let windows = CGWindowListCopyWindowInfo(
+    struct OnScreenWindow {
+        let id: CGWindowID
+        let pid: pid_t
+    }
+
+    /// Ordinary windows on screen, front to back.
+    private static func onScreenWindows() -> [OnScreenWindow] {
+        let list = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
         ) as? [[String: Any]] ?? []
-        return windows.contains { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }
+        return list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t
+            else { return nil }
+            return OnScreenWindow(id: id, pid: pid)
+        }
     }
 }
