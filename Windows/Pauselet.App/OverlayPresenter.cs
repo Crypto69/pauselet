@@ -50,6 +50,26 @@ internal sealed class OverlayPresenter : IReminderPresenting
     /// <summary>Set by the app so overlay buttons can talk back to the engine.</summary>
     public ReminderEngine? Engine { get; set; }
 
+    private RatingRequest? _rating;
+
+    /// <summary>
+    /// Asks for a Store rating after a takeover ends in Done. Null outside
+    /// the Store build.
+    /// </summary>
+    public RatingRequest? Rating
+    {
+        get => _rating;
+        set
+        {
+            _rating = value;
+            if (value is not null)
+            {
+                value.IsInterrupting = () =>
+                    _criticalWindows.Count > 0 || _warningCard is not null;
+            }
+        }
+    }
+
     private readonly ToastPresenter _notifier;
 
     public OverlayPresenter(ToastPresenter notifier)
@@ -264,11 +284,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
                 playsChime: settings.PlaysSound(reminder),
                 isPreview: isPreview,
                 deadline: _criticalDeadline,
-                onComplete: () =>
-                {
-                    if (!isPreview) Engine?.Complete(reminder.Id);
-                    AdvanceCritical(reminder.Id);
-                },
+                onComplete: () => CompleteCritical(reminder, isPreview),
                 onSnooze: () =>
                 {
                     if (!isPreview) Engine?.Snooze(reminder.Id);
@@ -300,6 +316,21 @@ internal sealed class OverlayPresenter : IReminderPresenting
     }
 
     /// <summary>
+    /// Done, from the button, Return, or the countdown finishing by itself.
+    /// </summary>
+    private void CompleteCritical(Reminder reminder, bool isPreview)
+    {
+        if (!isPreview) Engine?.Complete(reminder.Id);
+        AdvanceCritical(reminder.Id);
+        // A break or an exercise session just finished, and nothing queued
+        // took its place: the one moment a rating may be asked for.
+        if (!isPreview && _criticalWindows.Count == 0 && Engine is { } engine)
+        {
+            Rating?.TakeoverFinished(engine.Events);
+        }
+    }
+
+    /// <summary>
     /// Tears down and re-shows the takeover after a monitor is plugged in or
     /// removed while it is up, so every current display is covered. The
     /// re-display skips the sound — the reminder already announced itself.
@@ -319,11 +350,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
                 playsChime: settings.PlaysSound(reminder),
                 isPreview: isPreview,
                 deadline: _criticalDeadline,
-                onComplete: () =>
-                {
-                    if (!isPreview) Engine?.Complete(reminder.Id);
-                    AdvanceCritical(reminder.Id);
-                },
+                onComplete: () => CompleteCritical(reminder, isPreview),
                 onSnooze: () =>
                 {
                     if (!isPreview) Engine?.Snooze(reminder.Id);

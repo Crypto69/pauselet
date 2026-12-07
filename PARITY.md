@@ -57,6 +57,7 @@ risk.
 | Takeover held until the timer ends (snooze-only / locked, Esc held to leave) | ✅ | ✅ *in-app only, by design; the handed-off notification drops its Done button* | ✅ *VM-checked 2026-11-12* |
 | History "when" column static, refreshed by the minute | ✅ | ✅ | ➖ *already static* |
 | "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* |
+| The store's rating request after a finished takeover (store builds only; `RatingPrompt` in the core) | ✅ *App Store build; sheet seen on macOS 26 from a development build* | ✅ *seen in the simulator* | ✅ *Store build; VM-checked 2026-12-07 as far as Microsoft's sign-in window, the rating dialog itself unseen* |
 | Music / Spotify | ✅ | ➖ *by design* | ➖ *deferred to v2* |
 
 ✅ done ⚠️ partial ❌ missing ➖ deliberately out of scope · *unseen* = built and compiling, never run

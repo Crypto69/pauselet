@@ -93,6 +93,16 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
 
     /// Set by the app so overlay buttons can talk back to the engine.
     weak var engine: ReminderEngine?
+    /// Asks for a store rating after a takeover ends in Done. Nil outside the
+    /// App Store build.
+    var rating: RatingRequest? {
+        didSet {
+            rating?.isInterrupting = { [weak self] in
+                guard let self else { return false }
+                return !self.criticalPanels.isEmpty || self.importantPanel != nil
+            }
+        }
+    }
     private let notifier: NotificationPresenter
     private let music: MusicPlayer
     private let speech: SpeechCoach
@@ -370,6 +380,11 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         // starting it); the user's own listening is never touched.
         music.stopReminderMusic()
         advanceCritical(afterAcknowledging: reminder.id)
+        // A break or an exercise session just finished, and nothing queued
+        // took its place: the one moment a rating may be asked for.
+        if !isPreview, criticalPanels.isEmpty, let engine {
+            rating?.takeoverFinished(events: engine.events)
+        }
     }
 
     private func snoozeCritical(_ reminder: Reminder, isPreview: Bool) {

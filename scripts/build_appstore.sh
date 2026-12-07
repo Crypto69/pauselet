@@ -133,6 +133,11 @@ $SPOTIFY_USAGE
   <key>NSHumanReadableCopyright</key><string>2026 Chris Venter</string>
   <!-- Declared false so no export compliance question is asked per upload. -->
   <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <!-- Turns on the App Store's rating sheet after a finished takeover, once
+       it has been earned (see RatingPrompt in ReminderCore). Only this build
+       has the key; build_app.sh leaves it out, because the direct download
+       has no store to be rated in. -->
+  <key>PauseletAsksForRating</key><true/>
 </dict>
 </plist>
 PLIST

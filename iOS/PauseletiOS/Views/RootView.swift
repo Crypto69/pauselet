@@ -1,8 +1,12 @@
 import SwiftUI
+import StoreKit
 import ReminderCore
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    /// The App Store's own rating sheet. It may show nothing: the system
+    /// allows three a year, and none if the person turned them off.
+    @Environment(\.requestReview) private var requestReview
 
     var body: some View {
         TabView {
@@ -41,6 +45,9 @@ struct RootView: View {
             .environmentObject(model)
             .environmentObject(model.engine)
             .environmentObject(model.speech)
+        }
+        .onChange(of: model.ratingRequests) {
+            requestReview()
         }
     }
 }

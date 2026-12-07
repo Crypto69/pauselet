@@ -63,6 +63,14 @@ public static class Program
         PackageInfo.ConfigureDataLocation();
         _launchKind = PackageInfo.ReadLaunchKind(args);
 
+        // `--rating-selftest` asks the Store for its rating dialog once and
+        // exits, before the engine exists: it never reads or writes the
+        // reminders, and runs beside a copy that is already running.
+        if (RatingRequest.RunSelfTestIfRequested(args))
+        {
+            return;
+        }
+
         // The zip copy steps aside once the Store copy is installed —
         // unless asked not to: `--standalone` runs this build regardless, so
         // a zip build can be tested on a PC that has the Store build too.
@@ -154,6 +162,8 @@ public static class Program
         Log.Line($"startup: engine loaded ({engine.Reminders.Count} reminders)");
         notifier.Engine = engine;
         overlays.Engine = engine;
+        // The Store build only; null in the zip build.
+        overlays.Rating = RatingRequest.CreateIfEnabled();
         try
         {
             notifier.Configure();

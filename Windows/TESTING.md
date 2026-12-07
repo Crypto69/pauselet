@@ -346,6 +346,29 @@ not a regression check.
       particular the four new ones: **eye, raised hand, medical case, wind**.
       A bell where one of those should be means a missing codepoint.
 
+### Group J — Store rating request (added 2026-12-07)
+
+Only a copy with the Store package's identity can ask; the zip build never
+does (outside a package the Store call crashes the process, so it is
+guarded). To try a fresh build against an installed Store copy, without
+touching reminders or the record of what has been asked:
+```powershell
+Invoke-CommandInDesktopPackage -PackageFamilyName ChristianVenter.Pauselet_gwv76hmfms3y2 `
+  -AppId Pauselet -Command C:\path\to\Pauselet.exe -Args --rating-selftest
+```
+- [x] Zip build, `Pauselet.exe --rating-selftest`: logs "not a Store
+      package, so nothing to ask" and exits 0. (VM, 2026-12-07.)
+- [x] With the package identity and no Microsoft account signed in to the
+      Store: Microsoft's **Sign in** window appears mid-screen, no crash.
+      (VM, 2026-12-07.)
+- [ ] With an account signed in: the Store's rating dialog appears
+      mid-screen, on top; closing it logs `the Store answered CanceledByUser`
+      in `app.log` and Pauselet carries on.
+- [ ] In the real Store build, after 20 completions on 5 days: finishing a
+      Critical takeover with Done brings the dialog up about 1.5 s later,
+      once; `rating.json` appears beside `data.json`; finishing another
+      takeover does not ask again.
+
 ---
 
 ## Part 3 — When things fail
