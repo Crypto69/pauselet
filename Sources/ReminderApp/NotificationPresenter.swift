@@ -17,8 +17,9 @@ final class NotificationPresenter: NSObject {
 
     /// `nil` when the executable runs outside an app bundle (`swift run`),
     /// where asking for the centre throws; every reminder then takes the
-    /// in-app card, the same way a denied permission does.
-    private let center: UNUserNotificationCenter? =
+    /// in-app card, the same way a denied permission does. Lazy because it
+    /// throws in a test process too, which has an identifier but no bundle.
+    private lazy var center: UNUserNotificationCenter? =
         Bundle.main.bundleIdentifier != nil ? UNUserNotificationCenter.current() : nil
 
     /// Identifiers used to wire notification buttons back to reminders.
@@ -251,7 +252,9 @@ extension NotificationPresenter: UNUserNotificationCenterDelegate {
             guard let id = self.reminderID(from: response) else { return }
             switch response.actionIdentifier {
             case Action.complete, UNNotificationDefaultActionIdentifier:
-                self.engine?.complete(id: id)
+                // Often an old one: several of the same reminder can be
+                // waiting in Notification Center, each with its Done.
+                self.engine?.complete(id: id, answersFire: true)
                 self.music?.stopReminderMusic()
             case Action.snooze:
                 self.engine?.snooze(id: id)

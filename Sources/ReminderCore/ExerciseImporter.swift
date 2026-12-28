@@ -34,12 +34,16 @@ public enum ExerciseImporter {
     /// bulleted or numbered list, where every marker starts an exercise, and
     /// prose paragraphs separated by blank lines. When the text has bullets we
     /// trust them; otherwise a blank line is the separator, and text with
-    /// neither is treated as a single exercise.
+    /// neither is split only where a line brings its own sets and name, or on
+    /// its sequence words.
     static func split(_ text: String) -> [String] {
         let unified = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        let lines = unified.components(separatedBy: "\n")
+        // A line of spaces, common in text copied from a PDF, is a blank line.
+        let lines = unified.components(separatedBy: "\n").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : $0
+        }
 
         // A leading "-", "*", "•", "1." or "1)" marks a new exercise.
         let isMarker = { (line: String) -> Bool in
@@ -63,7 +67,7 @@ public enum ExerciseImporter {
             return chunks.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
 
-        let paragraphs = unified
+        let paragraphs = lines.joined(separator: "\n")
             .components(separatedBy: "\n\n")
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -71,7 +75,28 @@ public enum ExerciseImporter {
         // slides ... Finally, do bicep curls ..." — with no bullet or blank
         // line to split on. Sequence words are the only boundary such text
         // has, so each paragraph is split again on them.
-        return paragraphs.flatMap(splitOnSequenceWords)
+        return paragraphs.flatMap(splitOnCountedLines).flatMap(splitOnSequenceWords)
+    }
+
+    /// One exercise to a line, without bullets: a line with sets and a name of
+    /// its own starts another, once the one before it has its sets.
+    private static func splitOnCountedLines(_ paragraph: String) -> [String] {
+        var chunks: [String] = []
+        for line in paragraph.components(separatedBy: "\n") {
+            if let last = chunks.last,
+               !(hasSets(last) && hasSets(line) && exercise(from: line) != nil) {
+                chunks[chunks.count - 1] = last + "\n" + line
+            } else {
+                chunks.append(line)
+            }
+        }
+        return chunks
+    }
+
+    private static func hasSets(_ text: String) -> Bool {
+        [setsOfRepsPattern, crossPattern, timedSetsPattern].contains {
+            matches(text, pattern: $0)
+        }
     }
 
     /// Splits continuous prose where one exercise hands over to the next.
@@ -218,8 +243,11 @@ public enum ExerciseImporter {
     // MARK: - Patterns
 
     /// Spelled-out numbers appear as often as digits in dictated text, so both
-    /// forms are accepted everywhere a count is expected.
-    private static let numberWord = #"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)"#
+    /// forms are accepted everywhere a count is expected. Whole words only:
+    /// there is an "eight" in "weight x 15".
+    private static let count = #"\d+|(?<![a-z])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)(?![a-z])"#
+    /// Of a range, "8-10" or "8 to 10", the lower end is the one captured.
+    private static let numberWord = #"(\#(count))(?:(?:[-–—]|\s+to\s+)(?:\#(count)))?"#
     /// The word boundary keeps the bare "s" and "m" from eating the first
     /// letter of whatever follows ("5 more" is not five minutes).
     private static let unit = #"(?:(seconds?|secs?|s|minutes?|mins?|m)\b)"#
@@ -330,7 +358,10 @@ public enum ExerciseImporter {
         guard let count = number(value) else { return nil }
         let unit = unit?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         let isMinutes = unit.hasPrefix("m") && !unit.hasPrefix("s")
-        return isMinutes ? count * 60 : count
+        guard isMinutes else { return count }
+        // The count is whatever was typed; `normalized` clamps the result.
+        let (product, overflow) = count.multipliedReportingOverflow(by: 60)
+        return overflow ? .max : product
     }
 
     // MARK: - Regex helpers

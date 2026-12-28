@@ -24,6 +24,16 @@ public struct AppData: Codable, Equatable, Sendable {
     }
 }
 
+/// Thrown by `DataStoring.load()` when there is data but it cannot be read at
+/// the moment, as opposed to being damaged.
+public struct UnreadableDataError: Error {
+    public let underlying: Error
+
+    public init(underlying: Error) {
+        self.underlying = underlying
+    }
+}
+
 /// Abstracts the filesystem so tests can run against a temp directory.
 public protocol DataStoring: AnyObject {
     func load() throws -> AppData
@@ -41,6 +51,9 @@ public protocol DataStoring: AnyObject {
 public final class FileDataStore: DataStoring, @unchecked Sendable {
     public let fileURL: URL
     private let queue = DispatchQueue(label: "com.reminder.filedatastore")
+    /// The file was there but `load()` could not read it, so what comes to be
+    /// saved is not what was in it. Only touched on `queue`.
+    private var isUnread = false
 
     /// The folder the app stores data in, under Application Support.
     static let directoryName = "Pauselet"
@@ -167,9 +180,17 @@ public final class FileDataStore: DataStoring, @unchecked Sendable {
     public func load() throws -> AppData {
         try queue.sync {
             guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                isUnread = false
                 return AppData(reminders: DefaultReminders.starterSet())
             }
-            let raw = try Data(contentsOf: fileURL)
+            let raw: Data
+            do {
+                raw = try Data(contentsOf: fileURL)
+            } catch {
+                isUnread = true
+                throw UnreadableDataError(underlying: error)
+            }
+            isUnread = false
             guard !raw.isEmpty else {
                 return AppData(reminders: DefaultReminders.starterSet())
             }
@@ -190,6 +211,7 @@ public final class FileDataStore: DataStoring, @unchecked Sendable {
 
     public func save(_ data: AppData) throws {
         try queue.sync {
+            if isUnread { try makeWayForUnreadFile() }
             let encoded = try Self.makeEncoder().encode(Self.normalizingDates(data))
             let directory = fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(
@@ -199,6 +221,28 @@ public final class FileDataStore: DataStoring, @unchecked Sendable {
             // that loses every reminder the user configured.
             try encoded.write(to: fileURL, options: .atomic)
         }
+    }
+
+    /// Keeps the starter set from replacing a file nobody has managed to read.
+    /// Throws, so that nothing is saved, when the file can be read after all:
+    /// the engine's next tick loads it. Otherwise moves it aside, to be
+    /// recovered by hand, so that the app can go on saving.
+    private func makeWayForUnreadFile() throws {
+        do {
+            _ = try Data(contentsOf: fileURL)
+        } catch {
+            #if os(iOS)
+            // Protected until the first unlock after a restart. That passes,
+            // so the file stays where it is.
+            throw UnreadableDataError(underlying: error)
+            #else
+            try? FileManager.default.removeItem(at: corruptBackupURL)
+            try FileManager.default.moveItem(at: fileURL, to: corruptBackupURL)
+            isUnread = false
+            return
+            #endif
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 }
 
