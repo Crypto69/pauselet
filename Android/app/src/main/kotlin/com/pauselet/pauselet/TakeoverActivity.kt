@@ -37,6 +37,14 @@ class TakeoverActivity : ComponentActivity() {
     /** Home, or another app chosen by hand, rather than something covering us. */
     private var isLeavingByHand = false
 
+    /**
+     * Whether the screen has been on while this was showing. Android 8 starts
+     * an alarm's screen, stops it while the display is still waking, and
+     * starts it again; that is not someone pressing the power button.
+     */
+    private var wasAwake = false
+    private val isAwake get() = getSystemService(PowerManager::class.java).isInteractive
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = android.graphics.Color.TRANSPARENT
@@ -61,6 +69,7 @@ class TakeoverActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
+                    wasAwake = wasAwake || isAwake
                     model.surfaces.value.takeover?.tick()
                     delay(TICK_MILLIS)
                 }
@@ -106,6 +115,7 @@ class TakeoverActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isLeavingByHand = false
+        wasAwake = false
         if (model.surfaces.value.takeover != null) {
             model.screenAppeared(AppModel.Screen.TAKEOVER)
         }
@@ -119,8 +129,7 @@ class TakeoverActivity : ComponentActivity() {
     override fun onStop() {
         if (!isChangingConfigurations) {
             // The power button counts as leaving by hand as well.
-            val isAsleep = !getSystemService(PowerManager::class.java).isInteractive
-            model.takeoverLeft(byPerson = isLeavingByHand || isAsleep)
+            model.takeoverLeft(byPerson = isLeavingByHand || (wasAwake && !isAwake))
         }
         model.screenDisappeared(AppModel.Screen.TAKEOVER)
         super.onStop()

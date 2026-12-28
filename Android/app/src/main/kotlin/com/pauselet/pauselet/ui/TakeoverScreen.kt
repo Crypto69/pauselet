@@ -164,8 +164,8 @@ fun TakeoverScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .statusBarsPadding().scale(0.97f + 0.03f * appearance)
+                Modifier.weight(1f).fillMaxWidth().statusBarsPadding()
+                    .verticalScroll(rememberScrollState()).scale(0.97f + 0.03f * appearance)
                     .padding(top = 40.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(28.dp),

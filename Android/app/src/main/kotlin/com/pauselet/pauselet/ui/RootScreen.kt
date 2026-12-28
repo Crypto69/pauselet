@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pauselet.pauselet.AppModel
 import com.pauselet.pauselet.R
@@ -63,7 +66,7 @@ fun RootScreen(model: AppModel, speech: SpeechCoach) {
                             selected = tab == entry,
                             onClick = { tab = entry },
                             icon = { Glyph(if (tab == entry) entry.selectedIcon else entry.icon) },
-                            label = { Text(entry.title) },
+                            label = { TabLabel(entry.title) },
                         )
                     }
                 },
@@ -86,6 +89,14 @@ fun RootScreen(model: AppModel, speech: SpeechCoach) {
             surfaces.subtleCard, model::answerSubtle, Modifier.align(Alignment.TopCenter),
         )
     }
+}
+
+/** Four labels share the width of a phone, so these stop growing sooner than the rest. */
+@Composable
+private fun TabLabel(title: String) {
+    val density = LocalDensity.current
+    val limited = Density(density.density, density.fontScale.coerceAtMost(1.3f))
+    CompositionLocalProvider(LocalDensity provides limited) { Text(title, maxLines = 1) }
 }
 
 @Composable

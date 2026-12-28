@@ -12,7 +12,12 @@ java {
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    // The suites the app also runs on a device; see app/build.gradle.kts. What
+    // stays in src/test reaches into this module's internals.
+    sourceSets.test { kotlin.srcDir("src/sharedTest/kotlin") }
 }
+
+sourceSets.test { resources.srcDir("src/sharedTest/resources") }
 
 dependencies {
     api(libs.kotlinx.coroutines.core)

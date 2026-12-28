@@ -89,8 +89,8 @@ android {
         // engine and a different runtime here than on the Mac, so the same
         // tests run in both places.
         named("androidTest") {
-            kotlin.directories += "../core/src/test/kotlin"
-            resources.directories += "../core/src/test/resources"
+            kotlin.directories += "../core/src/sharedTest/kotlin"
+            resources.directories += "../core/src/sharedTest/resources"
         }
     }
 

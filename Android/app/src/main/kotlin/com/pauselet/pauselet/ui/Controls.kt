@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -326,14 +330,19 @@ fun <T> SegmentedRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) = SingleChoiceSegmentedButtonRow(
-    modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    // As tall as the tallest, when large text wraps in only one of them.
+    modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+        .height(IntrinsicSize.Max),
 ) {
+    val hasRoomForTick = LocalDensity.current.fontScale <= 1.3f
     options.forEachIndexed { index, (value, title) ->
         SegmentedButton(
             selected = value == selected,
             onClick = { onSelect(value) },
             shape = SegmentedButtonDefaults.itemShape(index, options.size),
-        ) { Text(title) }
+            modifier = Modifier.fillMaxHeight(),
+            icon = { if (hasRoomForTick) SegmentedButtonDefaults.Icon(value == selected) },
+        ) { Text(title, textAlign = TextAlign.Center) }
     }
 }
 
