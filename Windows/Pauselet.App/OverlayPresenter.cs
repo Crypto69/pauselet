@@ -323,7 +323,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
     /// </summary>
     private void CompleteCritical(Reminder reminder, bool isPreview, bool byPerson)
     {
-        if (!isPreview) Engine?.Complete(reminder.Id);
+        if (!isPreview) Engine?.Complete(reminder.Id, answersFire: true);
         AdvanceCritical(reminder.Id);
         // The person pressed Done on a break or an exercise session, and
         // nothing queued took its place: the one moment a rating may be
