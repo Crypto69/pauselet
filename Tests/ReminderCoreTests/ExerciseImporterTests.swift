@@ -303,4 +303,64 @@ final class ExerciseImporterTests: XCTestCase {
         let parsed = ExerciseImporter.parse("- Chin tucks 3 x 10\r\n- Wall slides 3 x 15")
         XCTAssertEqual(parsed.map(\.name), ["Chin tucks", "Wall slides"])
     }
+
+    func testTheLowerEndOfARangeIsTaken() throws {
+        let cases = [
+            ("3 sets of 8-10 reps squats", "Squats | 3×8 | 0 | 0 | 0"),
+            ("squats 3 x 8 to 10", "Squats | 3×8 | 0 | 0 | 0"),
+            ("Plank 3 x 1, hold 1-2 minutes", "Plank | 3×1 | 60 | 0 | 0"),
+            ("Plank, 2 sets of 30-60 seconds", "Plank | 2×1 | 30 | 0 | 0"),
+            ("Plank 3 x 1, rest 30–60 seconds between sets", "Plank | 3×1 | 0 | 0 | 30"),
+        ]
+        for (text, expected) in cases {
+            XCTAssertEqual(describe(try parseOne(text)), expected, text)
+        }
+    }
+
+    func testANumberInsideAWordIsNotANumber() throws {
+        let cases = [
+            ("Ankle weight x 15", "Ankle weight | 1×15 | 0 | 0 | 0"),
+            ("Bodyweight x 20", "Bodyweight | 1×20 | 0 | 0 | 0"),
+            ("3 sets of tennis ball rolls", "Tennis ball rolls | 3×10 | 0 | 0 | 0"),
+            ("Heel raises three x ten", "Heel raises | 3×10 | 0 | 0 | 0"),
+            ("Heel raises 3x10", "Heel raises | 3×10 | 0 | 0 | 0"),
+        ]
+        for (text, expected) in cases {
+            XCTAssertEqual(describe(try parseOne(text)), expected, text)
+        }
+    }
+
+    /// The example shown in the empty import box.
+    func testConsecutiveLinesWithTheirOwnSetsAreSeparateExercises() {
+        let parsed = ExerciseImporter.parse("""
+        3 sets of 10 chin tucks, hold 5 seconds, rest 30 seconds between sets
+        Wall slides 3 x 15
+        """)
+        XCTAssertEqual(
+            parsed.map(describe),
+            ["Chin tucks | 3×10 | 5 | 0 | 30", "Wall slides | 3×15 | 0 | 0 | 0"]
+        )
+    }
+
+    func testOneExerciseOverSeveralLinesStaysTogether() throws {
+        XCTAssertEqual(
+            describe(try parseOne("Chin tucks\n3 sets of 10\nHold 5 seconds\nKeep your chin level")),
+            "Chin tucks | 3×10 | 5 | 0 | 0"
+        )
+    }
+
+    func testALineOfSpacesSeparatesLikeABlankOne() {
+        for blank in [" ", "\t", "\u{00A0} "] {
+            XCTAssertEqual(
+                ExerciseImporter.parse("Chin tucks 3 x 10\n\(blank)\nWall slides, 15 reps").map(\.name),
+                ["Chin tucks", "Wall slides"]
+            )
+        }
+    }
+
+    /// A number no one means must not overflow and take the app down.
+    func testAnAbsurdDurationIsClampedNotACrash() throws {
+        let exercise = try parseOne("Plank 1 x 1, hold 999999999999999999 minutes")
+        XCTAssertEqual(exercise.holdSeconds, Exercise.holdRange.upperBound)
+    }
 }
