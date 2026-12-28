@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import ReminderApp
 
@@ -60,6 +61,33 @@ final class EscapeHoldTests: XCTestCase {
         hold.tick()
         XCTAssertEqual(fired, 0, "a released key never completes")
         XCTAssertEqual(hold.progress, 0)
+    }
+
+    /// The key-up goes wherever focus went, so a tap just before focus moved
+    /// must not count on and end the takeover.
+    func testLosingFocusEndsTheHold() {
+        for name in [
+            NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification,
+        ] {
+            let clock = Clock()
+            let center = NotificationCenter()
+            let hold = EscapeHold(holdSeconds: 5, now: { clock.time }, center: center)
+            var fired = 0
+            hold.onComplete = { fired += 1 }
+            hold.began()
+            clock.advance(1)
+            center.post(name: name, object: nil)
+            XCTAssertFalse(hold.isHolding)
+            clock.advance(5)
+            hold.tick()
+            XCTAssertEqual(fired, 0)
+
+            // Focus is back: a new hold works as before.
+            hold.began()
+            clock.advance(5)
+            hold.tick()
+            XCTAssertEqual(fired, 1)
+        }
     }
 
     func testProgressFillsWithTheClock() {

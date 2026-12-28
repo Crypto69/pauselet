@@ -55,7 +55,9 @@ final class OverlayPanel: NSPanel {
 @MainActor
 final class OverlayPresenter: NSObject, ReminderPresenting {
     /// Critical overlays, one per display so the prompt cannot be missed.
-    private var criticalPanels: [OverlayPanel] = []
+    /// Empty while the Mac has no display, even with a takeover up; whether
+    /// one is up is `criticalDisplay`.
+    private(set) var criticalPanels: [OverlayPanel] = []
     /// One clock and one chime for the takeover's activity timer, shared by
     /// every display's panel.
     private var criticalCountdown: ActivityCountdown?
@@ -63,11 +65,18 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     /// feeds it. Both exist only while a locked takeover is up.
     private var escapeHold: EscapeHold?
     private var escapeMonitor: Any?
-    /// What the panels currently show, so a display change can re-cover the
-    /// new set of screens around the same coach and countdown.
+    /// The takeover that is up, if any: what the panels show, so a display
+    /// change can re-cover the new set of screens around the same coach and
+    /// countdown.
     private var criticalDisplay:
         (reminder: Reminder, settings: ReminderCore.Settings, isPreview: Bool)?
     private var screenObserver: NSObjectProtocol?
+    /// The displays a test pretends there are. With these, panels are made
+    /// but never put on the real screen, and focus is not taken.
+    private let testScreens: (() -> [NSRect])?
+    private var screens: [NSRect] {
+        testScreens?() ?? NSScreen.screens.map(\.frame)
+    }
     private var criticalQueue:
         [(reminder: Reminder, settings: ReminderCore.Settings, queuedAt: Date)] = []
     /// Whether this app was active before the takeover activated it, so focus
@@ -80,12 +89,12 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     /// a card with `warningFor` set, which says when the takeover comes.
     private var importantPanel: OverlayPanel?
     private var importantShowing: (reminder: Reminder, warningFor: Date?)?
-    private var importantQueue: [(
+    private(set) var importantQueue: [(
         reminder: Reminder, settings: ReminderCore.Settings, warningFor: Date?
     )] = []
 
     private var subtlePanel: OverlayPanel?
-    private var subtleQueue: [(
+    private(set) var subtleQueue: [(
         reminder: Reminder, settings: ReminderCore.Settings, minimumSeconds: Int,
         startsMusic: Bool
     )] = []
@@ -99,7 +108,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         didSet {
             rating?.isInterrupting = { [weak self] in
                 guard let self else { return false }
-                return !self.criticalPanels.isEmpty || self.importantPanel != nil
+                return self.criticalDisplay != nil || self.importantPanel != nil
                     || self.subtlePanel != nil
             }
         }
@@ -111,10 +120,14 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     /// its panels, so cues are spoken once and ticks are shared.
     private var criticalCoach: ExerciseCoach?
 
-    init(notifier: NotificationPresenter, music: MusicPlayer, speech: SpeechCoach) {
+    init(
+        notifier: NotificationPresenter, music: MusicPlayer, speech: SpeechCoach,
+        testScreens: (() -> [NSRect])? = nil
+    ) {
         self.notifier = notifier
         self.music = music
         self.speech = speech
+        self.testScreens = testScreens
         super.init()
         // When the system will not deliver a notification, show the reminder in
         // the app's own window instead so it is never silently dropped. Only
@@ -132,8 +145,16 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.relayoutCritical() }
+            Task { @MainActor [weak self] in self?.displaysChanged() }
         }
+    }
+
+    /// Covers the displays there are now, and shows the cards that came while
+    /// there were none. Internal so a test can call it.
+    func displaysChanged() {
+        relayoutCritical()
+        if importantPanel == nil { showNextImportant() }
+        if subtlePanel == nil { showNextSubtle() }
     }
 
     func present(_ reminder: Reminder, settings: ReminderCore.Settings) {
@@ -224,7 +245,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         isPreview: Bool = false
     ) {
         if !isPreview { dropWarnings(for: reminder.id) }
-        if !criticalPanels.isEmpty {
+        if criticalDisplay != nil {
             if isPreview {
                 closeCriticalPanels()
             } else {
@@ -333,6 +354,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         // work — a keyboard or switch user must be able to acknowledge this
         // without a pointer. Stealing focus is acceptable here and only here:
         // the takeover's entire purpose is to interrupt.
+        guard testScreens == nil else { return }
         NSApp.activate(ignoringOtherApps: true)
         let keyPanel = criticalPanels.first { $0.screen == NSScreen.main }
             ?? criticalPanels.first
@@ -349,9 +371,9 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         countdown: ActivityCountdown,
         isPreview: Bool
     ) {
-        for screen in NSScreen.screens {
+        for frame in screens {
             let panel = OverlayPanel(
-                contentRect: screen.frame, isInteractive: true, takesKeyboardFocus: true
+                contentRect: frame, isInteractive: true, takesKeyboardFocus: true
             )
             let view = CriticalOverlayView(
                 reminder: reminder,
@@ -367,8 +389,8 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                 }
             )
             panel.contentView = NSHostingView(rootView: view)
-            panel.setFrame(screen.frame, display: true)
-            panel.orderFrontRegardless()
+            panel.setFrame(frame, display: true)
+            if testScreens == nil { panel.orderFrontRegardless() }
             criticalPanels.append(panel)
         }
     }
@@ -377,7 +399,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     /// one path, so the three cannot drift. `byPerson` is false for the
     /// countdown's own finish and for an Escape hold that outlived the timer.
     private func completeCritical(_ reminder: Reminder, isPreview: Bool, byPerson: Bool) {
-        if !isPreview { engine?.complete(id: reminder.id) }
+        if !isPreview { engine?.complete(id: reminder.id, answersFire: true) }
         // Stops the music only if a reminder actually started it (or is still
         // starting it); the user's own listening is never touched.
         music.stopReminderMusic()
@@ -386,7 +408,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         // nothing queued took its place: the one moment a rating may be
         // asked for. A takeover that finished by itself may have done so on
         // an empty desk.
-        if byPerson, !isPreview, criticalPanels.isEmpty, let engine {
+        if byPerson, !isPreview, criticalDisplay == nil, let engine {
             rating?.takeoverFinished(events: engine.events)
         }
     }
@@ -409,10 +431,11 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     private static let escapeKeyCode: UInt16 = 53
 
     /// The display set changed while a takeover is up: cover the current
-    /// screens again around the same coach and countdown. Focus is left
-    /// alone — the takeover already has it, or never did.
+    /// screens again around the same coach and countdown. There may have been
+    /// none for a moment, and so no panels to replace. Focus is left alone —
+    /// the takeover already has it, or never did.
     private func relayoutCritical() {
-        guard !criticalPanels.isEmpty, let current = criticalDisplay,
+        guard let current = criticalDisplay,
               let coach = criticalCoach, let countdown = criticalCountdown
         else { return }
         for panel in criticalPanels {
@@ -423,6 +446,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
             current.reminder, settings: current.settings,
             coach: coach, countdown: countdown, isPreview: current.isPreview
         )
+        guard testScreens == nil else { return }
         let keyPanel = criticalPanels.first { $0.screen == NSScreen.main }
             ?? criticalPanels.first
         keyPanel?.makeKeyAndOrderFront(nil)
@@ -462,7 +486,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     }
 
     private func closeCriticalPanels() {
-        guard !criticalPanels.isEmpty else { return }
+        guard criticalDisplay != nil else { return }
         // Silence the coach before the panels go: a half-spoken cue outliving
         // the takeover would be the app talking to an empty screen.
         criticalCoach?.shutDown()
@@ -510,6 +534,13 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                 subtleQueue.append((reminder, settings, minimumSeconds, startsMusic))
                 return
             }
+        } else if !isPreview, screens.isEmpty {
+            // No display to show it on just now. It waits for one, once: a
+            // card for every interval that passed would be a burst.
+            if !subtleQueue.contains(where: { $0.reminder.id == reminder.id }) {
+                subtleQueue.append((reminder, settings, minimumSeconds, startsMusic))
+            }
+            return
         }
         displaySubtle(
             reminder, settings: settings,
@@ -524,13 +555,13 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         minimumSeconds: Int,
         startsMusic: Bool
     ) {
-        guard let screen = NSScreen.main else { return }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         // A preview's music was started by `preview` itself.
         if !isPreview, startsMusic { music.play(for: reminder, settings: settings) }
 
         let view = SubtleHintView(reminder: reminder) { [weak self] in
             guard let self else { return }
-            if !isPreview { self.engine?.complete(id: reminder.id) }
+            if !isPreview { self.engine?.complete(id: reminder.id, answersFire: true) }
             // Acknowledging stops reminder-started music, consistent with the
             // critical overlay. A card that merely times out leaves the music
             // playing — "listen to calming music" should outlive an 8-second
@@ -598,11 +629,12 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         isPreview: Bool = false,
         warningFor takeoverAt: Date? = nil
     ) {
-        if importantPanel != nil {
+        if importantPanel != nil || screens.isEmpty {
             if isPreview {
                 closeImportantPanel()
             } else {
-                // One is already waiting to be answered. The same reminder
+                // One is already waiting to be answered, or there is no
+                // display to show this one on just now. The same reminder
                 // firing again (a repeating one left unanswered) adds nothing;
                 // a different one queues and appears once this is dealt with.
                 // A warning and its reminder are different cards.
@@ -629,7 +661,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
         isPreview: Bool,
         warningFor takeoverAt: Date? = nil
     ) {
-        guard let screen = NSScreen.main else { return }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
 
         // The sound a notification would have carried. Played here because
         // the card is ours; a preview plays it too, since hearing the reminder
@@ -661,7 +693,7 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
                 reminder: reminder,
                 onComplete: { [weak self] in
                     guard let self else { return }
-                    if !isPreview { self.engine?.complete(id: reminder.id) }
+                    if !isPreview { self.engine?.complete(id: reminder.id, answersFire: true) }
                     self.music.stopReminderMusic()
                     self.dismissImportantAndAdvance()
                 },
@@ -732,7 +764,11 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
 
     private func dismissImportantAndAdvance() {
         closeImportantPanel()
-        if let next = importantQueue.first {
+        showNextImportant()
+    }
+
+    private func showNextImportant() {
+        if !screens.isEmpty, let next = importantQueue.first {
             importantQueue.removeFirst()
             displayImportant(
                 next.reminder, settings: next.settings, isPreview: false,
@@ -744,7 +780,11 @@ final class OverlayPresenter: NSObject, ReminderPresenting {
     /// Takes the current card down and shows the next queued one, if any.
     private func dismissSubtleAndAdvance() {
         closeSubtlePanel()
-        if let next = subtleQueue.first {
+        showNextSubtle()
+    }
+
+    private func showNextSubtle() {
+        if !screens.isEmpty, let next = subtleQueue.first {
             subtleQueue.removeFirst()
             displaySubtle(
                 next.reminder, settings: next.settings,
