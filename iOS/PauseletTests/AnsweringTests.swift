@@ -252,7 +252,11 @@ final class AnsweringTests: XCTestCase {
             let after = try XCTUnwrap(model.engine.reminder(withID: early.reminder.id))
             XCTAssertNil(after.snoozedUntil)
             XCTAssertEqual(after.lastFiredAt, early.reminder.lastFiredAt)
-            XCTAssertEqual(outcomes(model), [.completed, .completed])
+            // Only an alarm leaves word that the snooze came back.
+            XCTAssertEqual(
+                outcomes(model),
+                viaAlarm ? [.completed, .fired, .completed] : [.completed, .completed]
+            )
         }
     }
 
