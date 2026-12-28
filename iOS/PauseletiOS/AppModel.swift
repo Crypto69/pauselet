@@ -120,17 +120,16 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         alarms: CriticalAlarmController
     ) {
         self.store = store
-        if let store, !Self.isReadable(store.fileURL) {
-            isWaitingForUnlock = true
-            engine = ReminderEngine(store: InMemoryDataStore())
-        } else {
-            isWaitingForUnlock = false
-            // Falling back to memory keeps the app usable for the session even
-            // if the container is somehow unwritable.
-            engine = ReminderEngine(store: store ?? InMemoryDataStore(
-                data: AppData(reminders: DefaultReminders.starterSet())
-            ))
-        }
+        // Falling back to memory keeps the app usable for the session even if
+        // the container is somehow unwritable.
+        let loaded = ReminderEngine(store: store ?? InMemoryDataStore(
+            data: AppData(reminders: DefaultReminders.starterSet())
+        ))
+        // Asked after loading, so that a yes means the load can be relied on,
+        // or can be made good by the engine's `reloadIfUnread()`.
+        let isUnreadable = store.map { !Self.isReadable($0.fileURL) } ?? false
+        isWaitingForUnlock = isUnreadable
+        engine = isUnreadable ? ReminderEngine(store: InMemoryDataStore()) : loaded
         self.notifications = notifications
         self.alarms = alarms
         self.speech = SpeechCoach()
@@ -178,19 +177,24 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
 
     private static func isReadable(_ url: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return true }
-        return (try? FileHandle(forReadingFrom: url)) != nil
+        return (try? Data(contentsOf: url)) != nil
     }
 
     /// Loads the user's data if the launch came too early for it. While it
     /// returns false, nothing the user or the system did can be recorded.
+    /// Called before anything is reconciled or scheduled, which follows.
+    ///
+    /// A new engine rather than the old one's `reloadIfUnread()`: that writes
+    /// off overdue reminders as missed there and then, and here the fires the
+    /// system delivered in the meantime have to be recorded first.
     @discardableResult
     func loadIfReadable() -> Bool {
-        guard isWaitingForUnlock, let store else { return true }
-        // In front of an unlocked phone, a file that cannot be read is
-        // damaged rather than protected, and waiting would never end. The
-        // engine decides what to do with it.
-        let isUnlocked = isActive && UIApplication.shared.isProtectedDataAvailable
-        guard isUnlocked || Self.isReadable(store.fileURL) else { return false }
+        guard isWaitingForUnlock, let store else {
+            // A read that failed for some other reason, and works now.
+            if engine.reloadIfUnread() { setNeedsReschedule() }
+            return true
+        }
+        guard Self.isReadable(store.fileURL) else { return false }
         isWaitingForUnlock = false
         engine = ReminderEngine(store: store)
         engine.setPresenter(self)
@@ -319,6 +323,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         // The alarms and notifications already set are the user's; without
         // their reminders to compare against, every one would be cancelled.
         guard !isWaitingForUnlock else { return }
+        engine.reloadIfUnread()
         let reminders = engine.reminders
         let settings = engine.settings
         let now = Date()
@@ -344,7 +349,13 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
             withTimeInterval: Self.tickInterval, repeats: true
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.engine.tick()
+                guard let self else { return }
+                if self.isWaitingForUnlock {
+                    await self.reconcile()
+                } else {
+                    self.loadIfReadable()
+                    self.engine.tick()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -485,7 +496,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction, byPerson: Bool = true) {
         if !item.isPreview {
             switch action {
-            case .complete: completeFire(of: item.reminder.id)
+            case .complete: engine.complete(id: item.reminder.id, answersFire: true)
             case .snooze: engine.snooze(id: item.reminder.id)
             }
             alarms.stopIfAlerting(item.reminder.id)
@@ -512,27 +523,22 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         }
     }
 
-    /// Records Done on something that fired. The engine reads a Done with no
-    /// fire waiting for it as the next slot done early, and skips that slot.
-    /// That is right for the list's own Done, but an answer to a fire that
-    /// was answered before must never cost the user the next one.
-    private func completeFire(of id: UUID) {
-        if var reminder = engine.reminder(withID: id),
-           let firedAt = reminder.lastFiredAt, let answeredAt = reminder.lastAcknowledgedAt,
-           answeredAt >= firedAt,
-           let upcoming = Scheduler.nextScheduleSlot(for: reminder), upcoming > Date() {
-            reminder.lastAcknowledgedAt = nil
-            engine.update(reminder)
-        }
-        engine.complete(id: id)
-    }
-
     /// Whether `reminder` has been answered since something of it was
     /// delivered at `deliveredAt`: done or dismissed since then, or snoozed
     /// and not back yet. Compared in the whole seconds the engine keeps.
     private func isAnswered(_ reminder: Reminder, since deliveredAt: Date) -> Bool {
-        if let snoozedUntil = reminder.snoozedUntil, snoozedUntil > Date() { return true }
-        guard let answeredAt = reminder.lastAcknowledgedAt else { return false }
+        let now = Date()
+        // A snooze that has run out is what was delivered, or came after it.
+        if let snoozedUntil = reminder.snoozedUntil { return snoozedUntil > now }
+        guard var answeredAt = reminder.lastAcknowledgedAt else { return false }
+        if answeredAt > now {
+            // Done early: stamped with the slot it was for, still to come.
+            // History has when it was really given.
+            guard let given = engine.events.last(where: {
+                $0.reminderID == reminder.id && $0.outcome == .completed
+            }) else { return false }
+            answeredAt = given.date
+        }
         return answeredAt.timeIntervalSince1970 >= deliveredAt.timeIntervalSince1970.rounded(.down)
     }
 
@@ -607,7 +613,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// The user tapped the card's checkmark (`completed`) or it timed out.
     func acknowledgeSubtle(completed: Bool) {
         if let card = subtleCard, completed, !card.isPreview {
-            completeFire(of: card.reminder.id)
+            engine.complete(id: card.reminder.id, answersFire: true)
             setNeedsReschedule()
         }
         dismissSubtleAndAdvance()
@@ -692,7 +698,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
                 if action == .complete { handOffUnacknowledgedTakeover() }
                 return
             }
-            completeFire(of: reminderID)
+            engine.complete(id: reminderID, answersFire: true)
             closeTakeover(answered: reminderID)
 
         case .snooze:
@@ -757,7 +763,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
             presentAlarmTakeover(reminderID: reminderID)
             handOffUnacknowledgedTakeover()
         } else {
-            completeFire(of: reminderID)
+            engine.complete(id: reminderID, answersFire: true)
             closeTakeover(answered: reminderID)
         }
         await rescheduleEverything()

@@ -17,8 +17,10 @@ final class AnsweringTests: XCTestCase {
         private(set) var removed: [String] = []
         private(set) var refills: [[Reminder]] = []
 
+        var delivered: [ReminderEngine.ExternalFire] = []
+
         override func configure() {}
-        override func deliveredExternalFires() async -> [ReminderEngine.ExternalFire] { [] }
+        override func deliveredExternalFires() async -> [ReminderEngine.ExternalFire] { delivered }
         override func refill(
             reminders: [Reminder], settings: ReminderCore.Settings, now: Date,
             alarmsCarrying: Set<UUID>
@@ -76,8 +78,8 @@ final class AnsweringTests: XCTestCase {
         )
     }
 
-    private func launch(with reminder: Reminder) throws -> AppModel {
-        try FileDataStore(fileURL: fileURL).save(AppData(reminders: [reminder]))
+    private func launch(with reminder: Reminder, events: [ReminderEvent] = []) throws -> AppModel {
+        try FileDataStore(fileURL: fileURL).save(AppData(reminders: [reminder], events: events))
         return launch()
     }
 
@@ -205,6 +207,96 @@ final class AnsweringTests: XCTestCase {
         let after = try XCTUnwrap(model.engine.reminder(withID: reminder.id))
         XCTAssertEqual(after.lastFiredAt, reminder.lastFiredAt)
         XCTAssertNil(after.snoozedUntil)
+    }
+
+    // MARK: - After an early Done
+
+    /// Tomorrow's slot, done `seconds` ago: the engine stamps both the fire
+    /// and the answer with the slot, which is still to come.
+    private func doneEarly(
+        _ seconds: TimeInterval, priority: Priority = .important
+    ) -> (reminder: Reminder, events: [ReminderEvent]) {
+        var reminder = daily(firedAgo: 3_600, priority: priority)
+        let slot = Calendar.current.date(byAdding: .day, value: 1, to: reminder.lastFiredAt!)!
+        reminder.lastFiredAt = slot
+        reminder.lastAcknowledgedAt = slot
+        return (reminder, [ReminderEvent(
+            reminderID: reminder.id, reminderTitle: reminder.title,
+            date: ago(seconds), outcome: .completed
+        )])
+    }
+
+    func testAnOldNotificationAfterAnEarlyDoneChangesNothing() async throws {
+        let early = doneEarly(600)
+        let model = try launch(with: early.reminder, events: early.events)
+        for action in [NotificationScheduler.ResponseAction.complete, .open, .dismiss] {
+            await respond(model, action, to: early.reminder.id, deliveredAgo: 3_600)
+        }
+        XCTAssertEqual(model.engine.reminder(withID: early.reminder.id), early.reminder)
+        XCTAssertEqual(outcomes(model), [.completed])
+    }
+
+    /// The answer is stamped later than the notification without being newer:
+    /// Done has to end the snooze, or it would come back again and again.
+    func testDoneOnASnoozeAfterAnEarlyDoneEndsTheSnooze() async throws {
+        var early = doneEarly(600, priority: .critical)
+        early.reminder.snoozedUntil = ago(30)
+        for viaAlarm in [false, true] {
+            let model = try launch(with: early.reminder, events: early.events)
+            if viaAlarm {
+                alarms.fire = .init(fireDate: ago(30), stampDate: early.reminder.lastFiredAt!)
+                await model.handleAlarmStopped(reminderID: early.reminder.id)
+            } else {
+                await respond(model, .complete, to: early.reminder.id, deliveredAgo: 30)
+            }
+            let after = try XCTUnwrap(model.engine.reminder(withID: early.reminder.id))
+            XCTAssertNil(after.snoozedUntil)
+            XCTAssertEqual(after.lastFiredAt, early.reminder.lastFiredAt)
+            XCTAssertEqual(outcomes(model), [.completed, .completed])
+        }
+    }
+
+    /// The slot was done early, but its alarm rang all the same. Whether or
+    /// not the alarm is on record, Stop must leave the next slot alone.
+    func testStoppingTheAlarmOfASlotDoneEarlyKeepsTheNextOne() async throws {
+        var reminder = daily(firedAgo: 60, priority: .critical)
+        reminder.lastAcknowledgedAt = reminder.lastFiredAt
+        let slot = reminder.lastFiredAt!
+        for isOnRecord in [true, false] {
+            let model = try launch(with: reminder)
+            alarms.fire = isOnRecord ? .init(fireDate: slot, stampDate: slot) : nil
+            await model.handleAlarmStopped(reminderID: reminder.id)
+            XCTAssertEqual(model.engine.reminder(withID: reminder.id)?.lastFiredAt, slot)
+        }
+    }
+
+    /// The takeover and the card put up something that fired as well.
+    func testDoneOnATakeoverOrCardNeverUsesUpTheNextSlot() throws {
+        var reminder = daily(firedAgo: 60, priority: .critical)
+        reminder.lastAcknowledgedAt = ago(-1)
+        let model = try launch(with: reminder)
+        model.presentAlarmTakeover(reminderID: reminder.id)
+        model.acknowledgeTakeover(try XCTUnwrap(model.takeover), action: .complete)
+        XCTAssertEqual(
+            model.engine.reminder(withID: reminder.id)?.lastFiredAt, reminder.lastFiredAt
+        )
+        model.subtleCard = .init(reminder: reminder, dismissAfterSeconds: 5, isPreview: false)
+        model.acknowledgeSubtle(completed: true)
+        XCTAssertEqual(
+            model.engine.reminder(withID: reminder.id)?.lastFiredAt, reminder.lastFiredAt
+        )
+    }
+
+    /// The list's own Done is the one that does the coming slot early.
+    func testDoneInTheListStillConsumesTheComingSlot() throws {
+        var reminder = daily(firedAgo: 600)
+        reminder.lastAcknowledgedAt = ago(500)
+        let model = try launch(with: reminder)
+        model.engine.complete(id: reminder.id)
+        XCTAssertEqual(
+            model.engine.reminder(withID: reminder.id)?.lastFiredAt,
+            Calendar.current.date(byAdding: .day, value: 1, to: reminder.lastFiredAt!)
+        )
     }
 
     // MARK: - The Lock Screen copy of a takeover
@@ -371,6 +463,24 @@ final class AnsweringTests: XCTestCase {
             model.engine.reminder(withID: reminder.id)?.lastAcknowledgedAt,
             "a Stop that could not be recorded is not a Done"
         )
+    }
+
+    /// What the system delivered before the unlock did reach the user: it is
+    /// recorded as fired, and the next one counts from it, not from the unlock.
+    func testFiresDeliveredBeforeTheUnlockAreNotWrittenOffAsMissed() async throws {
+        let reminder = Reminder(
+            title: "Shift", schedule: .interval(minutes: 60), priority: .critical,
+            lastFiredAt: ago(5_400), createdAt: ago(86_400)
+        )
+        try FileDataStore(fileURL: fileURL).save(AppData(reminders: [reminder]))
+        try setReadable(false)
+        let model = launch()
+        notifications.delivered = [.init(reminderID: reminder.id, stampDate: ago(1_800))]
+        await model.reconcile()
+        try setReadable(true)
+        await model.reconcile()
+        XCTAssertEqual(outcomes(model), [.fired])
+        XCTAssertEqual(model.engine.reminder(withID: reminder.id)?.lastFiredAt, ago(1_800))
     }
 
     func testAnAlarmOpenedBeforeTheUnlockShowsItsTakeoverAfterIt() async throws {
