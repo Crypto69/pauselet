@@ -516,7 +516,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
             seconds,
             onComplete: () =>
             {
-                if (!isPreview) Engine?.Complete(reminder.Id);
+                if (!isPreview) Engine?.Complete(reminder.Id, answersFire: true);
                 DismissSubtleAndAdvance();
             },
             onTimedOut: DismissSubtleAndAdvance

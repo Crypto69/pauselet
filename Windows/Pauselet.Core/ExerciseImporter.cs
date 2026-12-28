@@ -17,6 +17,8 @@ namespace Pauselet.Core;
 ///
 /// The Swift original uses NSRegularExpression with ICU patterns rather than
 /// Swift Regex builders precisely so the patterns re-express here unchanged.
+/// A range ("8-10 reps") reads as its lower end, and a spelled-out number must
+/// be a whole word.
 /// </summary>
 public static class ExerciseImporter
 {
@@ -54,7 +56,10 @@ public static class ExerciseImporter
     internal static IReadOnlyList<string> Split(string text)
     {
         var unified = text.Replace("\r\n", "\n").Replace("\r", "\n");
-        var lines = unified.Split('\n');
+        // A line of spaces, common in text copied from a PDF, is a blank line.
+        var lines = unified.Split('\n')
+            .Select(line => string.IsNullOrWhiteSpace(line) ? "" : line)
+            .ToList();
 
         // Every non-newline whitespace, as the Mac's CharacterSet.whitespaces
         // does: PDF text arrives with non-breaking spaces before its bullets.
@@ -84,7 +89,7 @@ public static class ExerciseImporter
             return chunks.Where(chunk => chunk.Trim().Length > 0).ToList();
         }
 
-        var paragraphs = unified
+        var paragraphs = string.Join("\n", lines)
             .Split("\n\n")
             .Where(paragraph => paragraph.Trim().Length > 0);
 
@@ -92,8 +97,32 @@ public static class ExerciseImporter
         // slides ... Finally, do bicep curls ..." — with no bullet or blank
         // line to split on. Sequence words are the only boundary such text
         // has, so each paragraph is split again on them.
-        return paragraphs.SelectMany(SplitOnSequenceWords).ToList();
+        return paragraphs
+            .SelectMany(SplitOnCountedLines)
+            .SelectMany(SplitOnSequenceWords)
+            .ToList();
     }
+
+    /// <summary>
+    /// One exercise to a line, without bullets: a line with sets and a name of
+    /// its own starts another, once the one before it has its sets.
+    /// </summary>
+    private static List<string> SplitOnCountedLines(string paragraph)
+    {
+        var chunks = new List<string>();
+        foreach (var line in paragraph.Split('\n'))
+        {
+            var startsAnother = chunks.Count > 0 && HasSets(chunks[^1]) && HasSets(line)
+                && ExerciseFrom(line) is not null;
+            if (chunks.Count == 0 || startsAnother) chunks.Add(line);
+            else chunks[^1] += "\n" + line;
+        }
+        return chunks;
+    }
+
+    private static bool HasSets(string text) =>
+        SetsOfRepsPattern.IsMatch(text) || CrossPattern.IsMatch(text)
+        || TimedSetsPattern.IsMatch(text);
 
     /// <summary>
     /// A sentence break or comma, then a hand-over word, then a verb that
@@ -269,10 +298,13 @@ public static class ExerciseImporter
 
     /// <summary>
     /// Spelled-out numbers appear as often as digits in dictated text, so both
-    /// forms are accepted everywhere a count is expected.
+    /// forms are accepted everywhere a count is expected. Whole words only:
+    /// there is an "eight" in "weight x 15".
     /// </summary>
-    private const string NumberWord =
-        @"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)";
+    private const string Count =
+        @"\d+|(?<![a-z])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)(?![a-z])";
+    /// <summary>Of a range, "8-10" or "8 to 10", the lower end is the one captured.</summary>
+    private const string NumberWord = $@"({Count})(?:(?:[-–—]|\s+to\s+)(?:{Count}))?";
     /// <summary>
     /// The word boundary keeps the bare "s" and "m" from eating the first
     /// letter of whatever follows ("5 more" is not five minutes).
@@ -402,7 +434,7 @@ public static class ExerciseImporter
     {
         var value = text?.Trim(' ', '\t').ToLowerInvariant();
         if (string.IsNullOrEmpty(value)) return null;
-        if (int.TryParse(value, out var digits)) return digits;
+        if (long.TryParse(value, out var digits)) return Clamped(digits);
         return Words.TryGetValue(value, out var word) ? word : null;
     }
 
@@ -415,8 +447,11 @@ public static class ExerciseImporter
         if (Number(value) is not { } count) return null;
         var suffix = unit?.Trim(' ', '\t').ToLowerInvariant() ?? "";
         var isMinutes = suffix.StartsWith('m') && !suffix.StartsWith('s');
-        return isMinutes ? count * 60 : count;
+        return isMinutes ? Clamped(count * 60L) : count;
     }
+
+    /// <summary>A silly number is capped, not wrapped round to a negative one.</summary>
+    private static int Clamped(long value) => (int)Math.Clamp(value, int.MinValue, int.MaxValue);
 
     // MARK: - Regex helpers
 

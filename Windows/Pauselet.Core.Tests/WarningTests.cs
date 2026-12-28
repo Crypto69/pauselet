@@ -291,4 +291,26 @@ public class WarningTests
         Assert.Contains("\"warningSoundName\" : \"Hero\"", Encoding.UTF8.GetString(chosen));
         Assert.Equal("Hero", AppDataJson.Decode(chosen).Reminders[0].WarningSoundName);
     }
+
+    // Pausing
+
+    /// <summary>The pause took the card down, and the takeover still comes at its time.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PausingAndResumingInsideTheWindowWarnsAgain(bool timed)
+    {
+        var (engine, clock, presenter) = MakeEngine(
+            Critical(new Schedule.DailyAt(17, 0, 1), Date(2026, 3, 9), warning: 10),
+            Date(2026, 3, 9, 16, 50, 1));
+        engine.Tick();
+        Assert.Single(presenter.Warnings);
+        if (timed) engine.PauseFor(30);
+        else engine.SetPaused(true);
+        clock.Set(Date(2026, 3, 9, 16, 53));
+        engine.Resume();
+        engine.Tick();
+        engine.Tick();
+        Assert.Equal(2, presenter.Warnings.Count);
+    }
 }

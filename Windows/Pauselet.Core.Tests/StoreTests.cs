@@ -296,4 +296,51 @@ public class StoreTests : IDisposable
     // directory ("Reminder" → "Pauselet"). That path is deliberately not
     // ported: no Windows install ever existed under the old name, so there is
     // nothing to migrate from.
+
+    // MARK: - A file that cannot be read
+
+    /// <summary>
+    /// The defaults are saved next, and must not be saved over the user's
+    /// file. Another program holding it is how this happens on Windows, where
+    /// a held file cannot be moved either.
+    /// </summary>
+    [Fact]
+    public void AFileThatCannotBeReadIsNeverOverwritten()
+    {
+        var store = MakeStore();
+        store.Save(new AppData
+        {
+            Reminders = [new Reminder { Title = "Mine", Schedule = new Schedule.Interval(20) }],
+        });
+        var bytes = File.ReadAllBytes(store.FilePath);
+
+        ReminderEngine engine;
+        using (File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            engine = new ReminderEngine(store);
+            Assert.DoesNotContain(engine.Reminders, r => r.Title == "Mine");
+            engine.Persist();
+        }
+        engine.Persist();
+        engine.Persist();
+
+        Assert.Equal(bytes, File.ReadAllBytes(store.CorruptBackupPath));
+        Assert.DoesNotContain(store.Load().Reminders, r => r.Title == "Mine");
+    }
+
+    /// <summary>A virus scanner holding the file for a moment costs nothing.</summary>
+    [Fact]
+    public void AFileInUseForAMomentIsStillRead()
+    {
+        var store = MakeStore();
+        store.Save(new AppData
+        {
+            Reminders = [new Reminder { Title = "Mine", Schedule = new Schedule.Interval(20) }],
+        });
+        var held = File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        store.WaitBeforeRetry = held.Dispose;
+
+        Assert.Equal("Mine", Assert.Single(store.Load().Reminders).Title);
+        Assert.False(File.Exists(store.CorruptBackupPath));
+    }
 }

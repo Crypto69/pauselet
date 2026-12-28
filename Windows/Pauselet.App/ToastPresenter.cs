@@ -172,7 +172,7 @@ internal sealed class ToastPresenter
             switch (action)
             {
                 case "complete":
-                    Engine?.Complete(id);
+                    Engine?.Complete(id, answersFire: true);
                     break;
                 case "snooze":
                     Engine?.Snooze(id);

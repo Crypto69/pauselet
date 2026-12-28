@@ -53,6 +53,11 @@ public sealed class FileDataStore : IDataStoring
 {
     public string FilePath { get; }
     private readonly object _gate = new();
+    /// <summary>
+    /// <see cref="Load"/> found a file it could not read, so what is in it is
+    /// still only on disk; see <see cref="Save"/>.
+    /// </summary>
+    private bool _holdsUnreadData;
 
     /// <summary>
     /// The default location: <c>data.json</c> in <see cref="DataLocation.Directory"/>,
@@ -129,7 +134,19 @@ public sealed class FileDataStore : IDataStoring
             {
                 return new AppData { Reminders = DefaultReminders.StarterSet() };
             }
-            var raw = File.ReadAllBytes(FilePath);
+            byte[] raw;
+            try
+            {
+                raw = ReadPatiently(FilePath);
+            }
+            catch
+            {
+                // There are no bytes to back up here, and the file may be
+                // perfectly good; Save moves it aside before replacing it.
+                _holdsUnreadData = true;
+                throw;
+            }
+            _holdsUnreadData = false;
             if (raw.Length == 0)
             {
                 return new AppData { Reminders = DefaultReminders.StarterSet() };
@@ -158,10 +175,41 @@ public sealed class FileDataStore : IDataStoring
         }
     }
 
+    /// <summary>The pause between tries at a file in use; a test passes its own.</summary>
+    public Action WaitBeforeRetry { get; set; } = () => Thread.Sleep(100);
+
+    /// <summary>
+    /// Virus scanners and backup tools hold a file for a moment, so one that
+    /// is in use is tried again before it is given up on.
+    /// </summary>
+    private byte[] ReadPatiently(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllBytes(path);
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                WaitBeforeRetry();
+            }
+        }
+    }
+
     public void Save(AppData data)
     {
         lock (_gate)
         {
+            // What is being saved is not based on the unread file, so that
+            // file is moved out of the way, never overwritten. If it cannot
+            // be moved this throws, and the file stays as it is.
+            if (_holdsUnreadData && File.Exists(FilePath))
+            {
+                File.Move(FilePath, CorruptBackupPath, overwrite: true);
+            }
+            _holdsUnreadData = false;
+
             var encoded = AppDataJson.Encode(NormalizingDates(data));
             var directory = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(directory))
