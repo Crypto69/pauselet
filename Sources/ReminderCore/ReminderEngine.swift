@@ -414,7 +414,11 @@ public final class ReminderEngine: ObservableObject {
             let stamp = fire.stampDate.roundedToSecond
             let delivered = fire.deliveredAt.roundedToSecond
             let anchor = reminders[index].lastFiredAt ?? reminders[index].createdAt
-            guard stamp > anchor else { continue }
+            // A snoozed wall-clock slot comes back under its own stamp, which
+            // is the anchor already; the snooze it honoured tells it apart.
+            let honoursSnooze = reminders[index].snoozedUntil
+                .map { $0.roundedToSecond <= delivered } ?? false
+            guard stamp > anchor || (stamp == anchor && honoursSnooze) else { continue }
             // Defence in depth against a rewound anchor (an edit saved from a
             // stale copy): the delivery moment is fixed for a given fire, so
             // an event already dated there means this fire is on record.
@@ -429,9 +433,7 @@ public final class ReminderEngine: ObservableObject {
             // stricter than tick()'s unconditional clear: a snooze set *after*
             // this fire was delivered is a promise about the future, and the
             // past fire being reconciled must not eat it.
-            if let snoozed = reminders[index].snoozedUntil, snoozed <= stamp {
-                reminders[index].snoozedUntil = nil
-            }
+            if honoursSnooze { reminders[index].snoozedUntil = nil }
             record(.fired, for: reminders[index], at: delivered)
             changed = true
         }
