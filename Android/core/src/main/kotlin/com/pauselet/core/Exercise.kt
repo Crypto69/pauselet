@@ -1,5 +1,6 @@
 package com.pauselet.core
 
+import java.io.Serializable
 import java.util.UUID
 
 /**
@@ -15,6 +16,9 @@ import java.util.UUID
  * Every exercise can be coached set by set and rep by rep
  * ([ExerciseTimeline]). One with a hold time counts each rep down; one without
  * is paced at a fixed tempo instead.
+ *
+ * `Serializable` only so that Android can keep a half-typed list while it
+ * reclaims the app's memory; the data file has its own codec.
  */
 data class Exercise(
     /** Stable identity for the editor's rows and the takeover's coach rows. */
@@ -36,7 +40,7 @@ data class Exercise(
     val restBetweenRepsSeconds: Int = 0,
     /** Seconds of rest after every set except the last. 0 = none. */
     val restBetweenSetsSeconds: Int = 0,
-) {
+) : Serializable {
     /** True when each rep is held for a time. */
     val hasHold: Boolean get() = holdSeconds > 0
 

@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Pauselet"
-include(":core")
+include(":core", ":app")

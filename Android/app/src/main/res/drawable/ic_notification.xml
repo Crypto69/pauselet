@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Mac's menu bar glyph: the open clock ring and the tick, which still read
+     at the size of a status bar. From Resources/menubar-icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="860"
+    android:viewportHeight="860">
+    <group android:translateX="-22" android:translateY="-82">
+        <path
+            android:pathData="M690,236A330,330 0 1,0 690,788"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="104" />
+        <path
+            android:pathData="M380,508L476,604L660,400"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="104" />
+    </group>
+</vector>
