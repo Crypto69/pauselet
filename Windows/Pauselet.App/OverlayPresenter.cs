@@ -476,6 +476,19 @@ internal sealed class OverlayPresenter : IReminderPresenting
     /// </summary>
     public void SuspendCoach() => _criticalCoach?.SuspendForAbsence();
 
+    /// <summary>
+    /// Restarts every timer behind what is on screen. They stall over a
+    /// hibernation exactly as the tick timer does, and a locked takeover whose
+    /// countdown never moves is one nobody can close. Program.cs calls this
+    /// whenever it restarts its own; see <c>RestartTicking</c>.
+    /// </summary>
+    public void RestartTimers()
+    {
+        _criticalCoach?.RestartTimers();
+        foreach (var window in _criticalWindows) window.RestartTimers();
+        _subtleCard?.RestartTimer();
+    }
+
     // MARK: - Subtle hint
 
     private void ShowSubtle(

@@ -293,6 +293,7 @@ public static class Program
         _tickTimer.Tick += (_, _) => RunTick();
         _tickTimer.Start();
         if (reason != "startup") Log.Line($"ticking restarted: {reason}");
+        _overlays?.RestartTimers();
         RunTick();
     }
 

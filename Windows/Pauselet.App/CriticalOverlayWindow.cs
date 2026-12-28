@@ -207,6 +207,9 @@ internal sealed class CriticalOverlayWindow : Window
         // .keyboardShortcut(.space) is focus-independent for the same reason.)
         PreviewKeyDown += OnKeyDown;
         PreviewKeyUp += OnKeyUp;
+        // Once another window has the keyboard, so does the key-up: without
+        // this a tap would count as a hold and end the takeover.
+        Deactivated += (_, _) => EndEscapeHold();
         SourceInitialized += OnSourceInitialized;
 
         if (_coach is not null)
@@ -330,8 +333,33 @@ internal sealed class CriticalOverlayWindow : Window
         base.OnClosing(e);
     }
 
-    private bool CanFinish => Takeovers.CanFinish(_dismissal, _remaining);
-    private bool CanSnooze => Takeovers.CanSnooze(_dismissal, _remaining);
+    private bool CanFinish => Takeovers.CanFinish(_dismissal, LockRemaining());
+    private bool CanSnooze => Takeovers.CanSnooze(_dismissal, LockRemaining());
+
+    /// <summary>
+    /// What the lock goes by: the clock, not only the last countdown tick,
+    /// which may be late or stalled. Once the countdown has shown zero the
+    /// lock stays off, even if the clock is then set back.
+    /// </summary>
+    private int LockRemaining() => Math.Min(_remaining, RemainingUntilDeadline());
+
+    /// <summary>
+    /// Restarts this window's timers after a hibernation may have stalled
+    /// them, and catches the countdown up at once. An Escape hold that was
+    /// under way is dropped: its key may have come up while the PC was off.
+    /// See <see cref="OverlayPresenter.RestartTimers"/>.
+    /// </summary>
+    public void RestartTimers()
+    {
+        EndEscapeHold();
+        foreach (var timer in new[] { _topmostTimer, _countdownTimer, _autoFinishTimer })
+        {
+            if (timer is not { IsEnabled: true }) continue;
+            timer.Stop();
+            timer.Start();
+        }
+        AdvanceCountdown();
+    }
 
     /// <summary>
     /// Timers and subscriptions end with the window however it went — a
