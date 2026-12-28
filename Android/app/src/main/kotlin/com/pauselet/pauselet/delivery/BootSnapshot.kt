@@ -5,6 +5,7 @@ import com.pauselet.core.Reminder
 import com.pauselet.core.Scheduler
 import com.pauselet.core.Settings
 import com.pauselet.core.projectedFires
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -27,11 +28,39 @@ data class BootSnapshot(val fires: List<Fire>) {
         val sound: String?,
     )
 
-    fun next(after: Instant): Fire? = fires.firstOrNull { it.fireDate > after }
+    fun next(after: Instant): Fire? = around(after).firstOrNull { it.fireDate > after }
 
     /** Everything due in the window that [from] opens and [to] closes. */
-    fun due(from: Instant, to: Instant): List<Fire> =
-        fires.filter { it.fireDate > from && it.fireDate <= to }
+    fun due(from: Instant, to: Instant): List<Fire> = (around(from) + around(to)).distinct()
+        .filter { it.fireDate > from && it.fireDate <= to }
+
+    /** What was written down, and what follows from it around [moment]. */
+    private fun around(moment: Instant): List<Fire> =
+        fires.groupBy { it.reminderId }.values.flatMap { it + repeated(it, moment) }
+            .sortedBy { it.fireDate }
+
+    /**
+     * A phone that was off for days, or is left locked, outlives the list. The
+     * reminder then goes on as its last day did, or its last week if the list
+     * is long enough to have one.
+     */
+    private fun repeated(own: List<Fire>, moment: Instant): List<Fire> {
+        val last = own.last().fireDate
+        if (moment < last || own.size < 2) return emptyList()
+        val covered = Duration.between(own.first().fireDate, last)
+        val period = when {
+            covered >= week -> week
+            covered >= day -> day
+            else -> covered + Duration.between(own[own.size - 2].fireDate, last)
+        }
+        val tail = own.filter { it.fireDate > last - period }
+        // Dividing one Duration by another needs Android 12.
+        val rounds = Duration.between(last, moment).toMillis() / period.toMillis()
+        return (rounds..rounds + 2).filter { it > 0 }.flatMap { round ->
+            val shift = period.multipliedBy(round)
+            tail.map { it.copy(fireDate = it.fireDate + shift, stampDate = it.stampDate + shift) }
+        }
+    }
 
     fun encode(): String = fires.joinToString("\n") {
         listOf(it.reminderId, it.fireDate.epochSecond, it.stampDate.epochSecond, it.sound.orEmpty())
@@ -42,6 +71,8 @@ data class BootSnapshot(val fires: List<Fire>) {
         /** A whole day of a reminder every 20 minutes. */
         private const val FIRES_PER_REMINDER = 72
         private const val MAX_FIRES = 500
+        private val day = Duration.ofDays(1)
+        private val week = Duration.ofDays(7)
 
         fun build(
             reminders: List<Reminder>, settings: Settings, now: Instant, zone: ZoneId,

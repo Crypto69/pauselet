@@ -198,6 +198,21 @@ class StoreTests {
         assertContentEquals(corruptBytes, store.corruptBackup.readBytes())
     }
 
+    /** The defaults are saved next, and must not be saved over the user's file. */
+    @Test
+    fun aFileThatCannotBeReadIsMovedAside() {
+        val store = FileDataStore(file)
+        store.save(AppData(reminders = listOf(Reminder(title = "Mine", schedule = Schedule.Interval(20)))))
+        val bytes = file.readBytes()
+        assertTrue(file.setReadable(false))
+
+        ReminderEngine(store).persist()
+
+        assertTrue(store.corruptBackup.setReadable(true))
+        assertContentEquals(bytes, store.corruptBackup.readBytes())
+        assertTrue(store.load().reminders.none { it.title == "Mine" })
+    }
+
     /**
      * The engine must start with defaults rather than crashing when the file
      * on disk is unreadable.

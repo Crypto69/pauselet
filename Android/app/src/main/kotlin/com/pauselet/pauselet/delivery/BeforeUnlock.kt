@@ -1,6 +1,7 @@
 package com.pauselet.pauselet.delivery
 
 import android.app.AlarmManager
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,11 +9,33 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.os.UserManager
+import com.pauselet.pauselet.PauseletApp
 import com.pauselet.pauselet.R
 import java.time.Duration
 import java.time.Instant
+
+/**
+ * Hands over to the app as soon as the phone is unlocked for the first time.
+ * Android takes up to half a minute more to say that it has started up, and
+ * until then an alarm would ring on without its name or a way to answer it.
+ * Heard only by a process that was there before; [SystemReceiver] does the rest.
+ */
+class UnlockReceiver private constructor() : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        context.unregisterReceiver(this)
+        PauseletApp.model(context).wakeAfterRestart()
+    }
+
+    companion object {
+        fun register(app: Application) {
+            if (app.getSystemService(UserManager::class.java).isUserUnlocked) return
+            app.registerReceiver(UnlockReceiver(), IntentFilter(Intent.ACTION_USER_UNLOCKED))
+        }
+    }
+}
 
 /**
  * Keeps Critical alarms ringing after a restart, before the phone is unlocked
@@ -28,8 +51,8 @@ class BeforeUnlockReceiver : BroadcastReceiver() {
         val store = BootStore(context)
         val now = Instant.now()
         when (intent.action) {
-            Intent.ACTION_LOCKED_BOOT_COMPLETED -> Unit
-            ACTION_RING -> {
+            // One may have fallen due while the phone was starting up.
+            Intent.ACTION_LOCKED_BOOT_COMPLETED, ACTION_RING -> {
                 val from = maxOf(store.lastDelivery ?: Instant.EPOCH, now.minus(grace))
                 val due = store.snapshot.due(from, now)
                 if (due.isNotEmpty()) {

@@ -10,9 +10,9 @@ package com.pauselet.core
  * [Exercise.normalized]. The import screen shows what was understood and lets
  * the person fix it, so being wrong here costs an edit, not a bad reminder.
  *
- * The patterns are the Mac's, character for character. Android's regex engine
- * is ICU, the same as Apple's; the desktop JVM's is not, which is why the
- * tests run on both.
+ * The patterns are the Mac's, except that ranges ("8-10 reps") are understood
+ * and a number word must be a whole word. Android's regex engine is ICU, the
+ * same as Apple's; the desktop JVM's is not, which is why the tests run on both.
  */
 object ExerciseImporter {
 
@@ -35,7 +35,8 @@ object ExerciseImporter {
      */
     internal fun split(text: String): List<String> {
         val unified = text.replace("\r\n", "\n").replace("\r", "\n")
-        val lines = unified.split("\n")
+        // A line of spaces, common in text copied from a PDF, is a blank line.
+        val lines = unified.split("\n").map { it.ifBlank { "" } }
 
         if (lines.any(::isMarker)) {
             val chunks = mutableListOf<String>()
@@ -56,8 +57,30 @@ object ExerciseImporter {
         // slides ... Finally, do bicep curls ...") with no bullet or blank
         // line to split on, so each paragraph is split again on its sequence
         // words.
-        return unified.split("\n\n").filter { it.isNotBlank() }.flatMap(::splitOnSequenceWords)
+        return lines.joinToString("\n").split("\n\n").filter { it.isNotBlank() }
+            .flatMap(::splitOnCountedLines).flatMap(::splitOnSequenceWords)
     }
+
+    /**
+     * One exercise to a line, without bullets: a line with sets and a name of
+     * its own starts another, once the one before it has its sets.
+     */
+    private fun splitOnCountedLines(paragraph: String): List<String> {
+        val chunks = mutableListOf<String>()
+        for (line in paragraph.split("\n")) {
+            val startsAnother = chunks.isNotEmpty() && hasSets(chunks.last()) && hasSets(line) &&
+                exercise(line) != null
+            if (chunks.isEmpty() || startsAnother) {
+                chunks += line
+            } else {
+                chunks[chunks.lastIndex] += "\n$line"
+            }
+        }
+        return chunks
+    }
+
+    private fun hasSets(text: String): Boolean =
+        listOf(setsOfReps, cross, timedSets).any { it.containsMatchIn(text) }
 
     /** A leading "-", "*", "•", "1." or "1)" marks a new exercise. */
     private val marker = regex("""^([-*•]|\d+[.)])\s+""")
@@ -168,9 +191,15 @@ object ExerciseImporter {
 
     // MARK: Patterns
 
-    /** Spelled-out numbers appear as often as digits in dictated text. */
-    private const val NUMBER =
-        """(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)"""
+    /**
+     * Spelled-out numbers appear as often as digits in dictated text. Whole
+     * words only: there is an "eight" in "weight x 15".
+     */
+    private const val COUNT =
+        """\d+|(?<![a-z])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|sixty)(?![a-z])"""
+
+    /** Of a range, "8-10" or "8 to 10", the lower end is the one captured. */
+    private const val NUMBER = """($COUNT)(?:(?:[-–—]|\s+to\s+)(?:$COUNT))?"""
 
     /**
      * The word boundary keeps the bare "s" and "m" from eating the first

@@ -30,8 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pauselet.pauselet.R
 import kotlin.math.roundToInt
@@ -97,6 +99,8 @@ fun SwipeRow(
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
                 .draggable(
                     orientation = Orientation.Horizontal,
+                    // `offset` is mirrored there, so the finger must be too.
+                    reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
                     state = rememberDraggableState { delta ->
                         val limit = if (onDone != null) width.toFloat() else 0f
                         scope.launch {

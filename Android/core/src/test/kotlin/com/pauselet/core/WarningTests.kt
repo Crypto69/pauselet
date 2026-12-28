@@ -294,4 +294,18 @@ class WarningTests {
         assertFalse("warningSoundName" in encode(r))
         assertEquals("Hero", decode(encode(r.copy(warningSoundName = "Hero"))).warningSoundName)
     }
+
+    /** The pause took the warning down, and the takeover still comes at its time. */
+    @Test
+    fun pausingAndResumingInsideTheWindowWarnsAgain() {
+        val r = critical(Schedule.DailyAt(17, 0, 1), createdAt = date(2026, 3, 9), warning = 10)
+        val f = EngineFixture(listOf(r), now = date(2026, 3, 9, 16, 50, 1))
+        f.engine.tick()
+        f.engine.pause(30)
+        f.clock.set(date(2026, 3, 9, 16, 53))
+        f.engine.resume()
+        f.engine.tick()
+        f.engine.tick()
+        assertEquals(2, f.presenter.warnings.size)
+    }
 }

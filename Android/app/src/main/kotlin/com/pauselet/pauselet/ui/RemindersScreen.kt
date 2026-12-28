@@ -85,9 +85,9 @@ fun Reminder.duplicated(): Reminder = copy(
 @Composable
 fun RemindersScreen(model: AppModel, onAdd: () -> Unit, onEdit: (UUID) -> Unit) {
     val state by model.engine.state.collectAsStateWithLifecycle()
-    val entries = remember(state.reminders) {
-        sortedEntries(state.reminders, ZoneId.systemDefault())
-    }
+    // Asked again as time goes by, because the phone may have changed time zone.
+    val zone = rememberNow(everyMillis = 60_000).let { ZoneId.systemDefault() }
+    val entries = remember(state.reminders, zone) { sortedEntries(state.reminders, zone) }
     var pendingDeletion by remember { mutableStateOf<Reminder?>(null) }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
 

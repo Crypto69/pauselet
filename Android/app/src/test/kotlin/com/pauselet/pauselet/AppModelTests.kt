@@ -14,6 +14,8 @@ import com.pauselet.pauselet.delivery.ChannelSound
 import com.pauselet.pauselet.delivery.Note
 import com.pauselet.pauselet.delivery.SoundRoute
 import com.pauselet.pauselet.delivery.WakePlan
+import java.time.Duration
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -194,6 +196,18 @@ class AppModelTests {
         model.respond(tilt.id, NoteResponse.COMPLETE)
         model.ringLimitReached(tilt.id)
         assertNull(note(tilt))
+    }
+
+    /** Android opens the takeover only for a notification that is new. */
+    @Test
+    fun `ringing again, it takes its silent copy down first`() = appTest(tilt) {
+        alarm()
+        advance(minutes(10))
+        model.ringLimitReached(tilt.id)
+        platform.cancelled.clear()
+        alarm(minutes(50))
+        assertTrue(Note.reminderTag(tilt.id) in platform.cancelled)
+        assertEquals(Note.Kind.RINGING, note(tilt)?.kind)
     }
 
     @Test
@@ -397,13 +411,36 @@ class AppModelTests {
     }
 
     @Test
-    fun `swiping the copy of an open takeover is tidying, not an answer`() = appTest(tilt) {
-        takeoverInApp()
+    fun `swiping the notification of an open takeover is tidying, not an answer`() =
+        appTest(tilt) {
+            alarm()
+            openTakeover(tilt, byPerson = false)
+            swipe(tilt)
+            assertEquals(emptySet(), ringing)
+            assertNotNull(takeover)
+            assertEquals(listOf(Outcome.FIRED), outcomes(tilt))
+        }
+
+    @Test
+    fun `swiping the copy of a takeover that was left dismisses it`() = appTest(tilt, stand) {
+        val first = takeoverInApp().reminder
+        val second = if (first.id == tilt.id) stand else tilt
         leaveTakeover(byPerson = true)
-        swipe(tilt)
-        assertNull(note(tilt))
-        assertNotNull(takeover)
-        assertEquals(listOf(Outcome.FIRED), outcomes(tilt))
+        swipe(first)
+        assertEquals(listOf(Outcome.FIRED, Outcome.DISMISSED), outcomes(first))
+        assertEquals(Note.Kind.WAITING, note(second)?.kind)
+        swipe(second)
+        assertNull(takeover)
+        assertEquals(emptyMap(), platform.shade)
+    }
+
+    @Test
+    fun `swiping the copy of a held takeover brings it back`() = appTest(locked) {
+        val session = takeoverInApp()
+        leaveTakeover(byPerson = true)
+        swipe(locked)
+        assertEquals(Note.Kind.WAITING, note(locked)?.kind)
+        assertSame(session, takeover)
     }
 
     @Test
@@ -526,7 +563,6 @@ class AppModelTests {
             assertEquals(tilt.id, takeover?.reminder?.id)
         }
 
-    /** Two alarms ring; the second is answered from its own notification. */
     /** Nobody has come yet, so the second must be heard as well. */
     @Test
     fun `a second alarm rings over a takeover nobody has touched`() = appTest(tilt, late) {
@@ -549,6 +585,103 @@ class AppModelTests {
             assertEquals(stand.id, takeover?.reminder?.id)
             assertNull(note(stand))
         }
+
+    /** Nobody has come yet, so whatever ends the first must not quieten the second. */
+    @Test
+    fun `the next alarm goes on ringing when the first is over`() {
+        val ways = mapOf<String, TestApp.() -> Unit>(
+            "an automatic finish" to { runOutTheCountdown() },
+            "Done in the shade" to { model.respond(finishing.id, NoteResponse.COMPLETE) },
+        )
+        for ((way, end) in ways) {
+            appTest(finishing, stand) {
+                alarm()
+                openTakeover(finishing, byPerson = false)
+                openTakeover(stand, byPerson = false)
+                end()
+                assertEquals(stand.id, takeover?.reminder?.id, way)
+                assertEquals(setOf(stand.id), ringing, way)
+                assertEquals(Note.Kind.RINGING, note(stand)?.kind, way)
+            }
+        }
+    }
+
+    @Test
+    fun `an alarm comes up in front of a takeover the person walked away from`() {
+        val ways = mapOf<String, TestApp.() -> Unit>(
+            "on the lock screen" to { openTakeover(late, byPerson = false) },
+            "in the app" to { openApp() },
+        )
+        for ((way, bringUp) in ways) {
+            appTest(tilt, late) {
+                alarm()
+                openTakeover(tilt, byPerson = false)
+                leaveTakeover(byPerson = true)
+                alarm(minutes(5))
+                bringUp()
+                assertEquals(late.id, takeover?.reminder?.id, way)
+                assertEquals(Note.Kind.WAITING, note(tilt)?.kind, way)
+                model.answerTakeover(takeover!!, TakeoverAction.COMPLETE)
+                assertNull(takeover, way)
+                assertEquals(listOf(Outcome.FIRED), outcomes(tilt), way)
+            }
+        }
+    }
+
+    @Test
+    fun `leaving by hand silences every alarm`() = appTest(tilt, stand) {
+        alarm()
+        openTakeover(tilt, byPerson = false)
+        leaveTakeover(byPerson = true)
+        assertEquals(emptySet(), ringing)
+        assertEquals(Note.Kind.WAITING, note(tilt)?.kind)
+        assertEquals(Note.Kind.WAITING, note(stand)?.kind)
+    }
+
+    @Test
+    fun `leaving hands over those still queued as well`() = appTest(tilt, stand) {
+        val first = takeoverInApp()
+        val waiting = if (first.reminder.id == tilt.id) stand else tilt
+        leaveTakeover(byPerson = true)
+        assertEquals(Note.Kind.WAITING, note(waiting)?.kind)
+        advance(minutes(10))
+        model.respond(first.reminder.id, NoteResponse.COMPLETE)
+        assertEquals(Note.Kind.WAITING, note(waiting)?.kind)
+        assertEquals(listOf(Outcome.FIRED), outcomes(waiting))
+    }
+
+    @Test
+    fun `the one displaced by the person's choice keeps a notification`() =
+        appTest(tilt, stand) {
+            alarm()
+            openTakeover(tilt, byPerson = false)
+            openTakeover(stand, byPerson = true)
+            assertEquals(Note.Kind.WAITING, note(tilt)?.kind)
+            assertNull(note(stand))
+        }
+
+    /** Answered in the shade with nothing on screen, so the next stays there too. */
+    @Test
+    fun `off screen the next in the queue keeps its notification`() = appTest(tilt, stand) {
+        val first = takeoverInApp().reminder
+        val second = if (first.id == tilt.id) stand else tilt
+        leaveTakeover(byPerson = true)
+        model.respond(first.id, NoteResponse.COMPLETE)
+        assertEquals(Note.Kind.WAITING, note(second)?.kind)
+    }
+
+    /** Answered with nothing on screen: the other's countdown must not run unseen. */
+    @Test
+    fun `off screen the next countdown waits to be opened`() = appTest(tilt, locked) {
+        alarm()
+        openTakeover(tilt, byPerson = false)
+        leaveTakeover(byPerson = true)
+        model.respond(tilt.id, NoteResponse.COMPLETE)
+        assertNull(takeover)
+        advance(minutes(10))
+        openTakeover(locked, byPerson = true)
+        assertEquals(300, takeover?.remaining?.value)
+    }
 
     @Test
     fun `one still waiting in the shade is not missed`() = appTest(tilt, stand) {
@@ -789,6 +922,58 @@ class AppModelTests {
         assertEquals(march(9, 12), platform.plan.urgent.first())
     }
 
+    /** A restart empties the shade, and what rang before it is still owed an answer. */
+    @Test
+    fun `an unanswered alarm is back in the shade after a restart`() = appTest(tilt, important) {
+        alarm()
+        platform.shade.clear()
+        skip(minutes(30))
+        relaunch()
+        model.wakeAfterRestart()
+        assertEquals(Note.Kind.WAITING, note(tilt)?.kind)
+        assertNull(note(important))
+    }
+
+    /** Once at the unlock, and again when Android has started everything. */
+    @Test
+    fun `hearing of a restart twice brings nothing back that was cleared`() = appTest(tilt) {
+        alarm()
+        platform.shade.clear()
+        relaunch()
+        model.wakeAfterRestart()
+        assertEquals(Note.Kind.WAITING, note(tilt)?.kind)
+        platform.shade.clear()
+        model.wakeAfterRestart()
+        assertEquals(emptyMap(), platform.shade)
+    }
+
+    @Test
+    fun `an answered alarm does not come back after a restart`() = appTest(tilt) {
+        alarm()
+        model.respond(tilt.id, NoteResponse.COMPLETE)
+        relaunch()
+        model.wakeAfterRestart()
+        assertEquals(emptyMap(), platform.shade)
+    }
+
+    @Test
+    fun `setting the clock back does not silence a repeating alarm`() = appTest(tilt) {
+        alarm()
+        model.respond(tilt.id, NoteResponse.COMPLETE)
+        skip(hours(-24))
+        model.clockMoved(by = hours(-24))
+        assertEquals(now.plus(hours(1)), platform.plan.urgent.first())
+    }
+
+    /** Held back a little, then the phone corrects its clock by a second. */
+    @Test
+    fun `a corrected clock still delivers what is late`() = appTest(important) {
+        advance(minutes(65))
+        model.clockMoved(by = Duration.ZERO)
+        assertNotNull(note(important))
+        assertEquals(listOf(Outcome.FIRED), outcomes(important))
+    }
+
     @Test
     fun `a reminder switched off before the restart does not wait`() {
         val off = tilt.copy(isEnabled = false)
@@ -871,6 +1056,20 @@ class AppModelTests {
     }
 
     @Test
+    fun `Done in the list and then on the card leaves tomorrow alone`() {
+        val daily = subtle.copy(schedule = Schedule.DailyAt(17, 0, 1), displaySeconds = 20)
+        appTest(daily) {
+            openApp()
+            advance(hours(8))
+            assertEquals(daily.id, card?.reminder?.id)
+            model.markDone(daily.id)
+            card?.let { model.answerSubtle(it, completed = true) }
+            advance(hours(24))
+            assertEquals(2, outcomes(daily).count { it == Outcome.FIRED })
+        }
+    }
+
+    @Test
     fun `a card is up for at least two seconds`() = appTest(subtle.copy(displaySeconds = 0)) {
         openApp()
         advance(hours(1))
@@ -878,6 +1077,20 @@ class AppModelTests {
         assertNotNull(card)
         advance(seconds(1))
         assertNull(card)
+    }
+
+    @Test
+    fun `cards still up or waiting go to the shade when the app is left`() {
+        val other = subtle.copy(id = UUID.randomUUID(), title = "Look away")
+        appTest(subtle, other) {
+            openApp()
+            advance(hours(1))
+            assertNotNull(card)
+            leaveApp()
+            assertNull(card)
+            assertNotNull(note(subtle))
+            assertNotNull(note(other))
+        }
     }
 
     @Test
@@ -931,6 +1144,17 @@ class AppModelTests {
         assertEquals(0, ratingRequests)
         advance(seconds(2))
         assertEquals(1, ratingRequests)
+        assertNotNull(lastRatingRequest)
+    }
+
+    @Test
+    fun `a rating request that never reached the store does not count`() = appTest(tilt) {
+        isStoreReachable = false
+        model.answerTakeover(takeoverInApp(), TakeoverAction.COMPLETE)
+        backToApp()
+        advance(seconds(2))
+        assertEquals(1, ratingRequests)
+        assertNull(lastRatingRequest)
     }
 
     @Test

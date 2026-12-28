@@ -79,7 +79,18 @@ class FileDataStore(val file: File) : DataStoring {
 
     override fun load(): AppData = synchronized(lock) {
         if (!hasPersistedData) return AppData(reminders = DefaultReminders.starterSet())
-        val raw = file.readBytes()
+        val raw = try {
+            file.readBytes()
+        } catch (_: IOException) {
+            // Tried once more. If it still cannot be read, it is moved out of
+            // the way of the defaults that are about to be saved.
+            try {
+                file.readBytes()
+            } catch (error: IOException) {
+                file.renameTo(corruptBackup)
+                throw error
+            }
+        }
         try {
             AppDataJson.decode(raw)
         } catch (error: DataFormatException) {

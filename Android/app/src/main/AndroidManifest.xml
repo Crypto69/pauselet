@@ -91,11 +91,12 @@
             </intent-filter>
         </receiver>
 
-        <!-- After a restart, before the first unlock. -->
+        <!-- After a restart, before the first unlock. Private, or another app could
+             silence it; Android itself reaches it all the same. -->
         <receiver
             android:name=".delivery.BeforeUnlockReceiver"
             android:directBootAware="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>

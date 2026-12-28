@@ -188,9 +188,12 @@ class ReminderEngine(
         val now = dates.now()
         val found = change(id) {
             // Re-anchor so re-enabling does not fire instantly from a stale
-            // timestamp.
+            // timestamp. That is not a fire, so nothing is waiting for an answer.
             if (enabled) {
-                it.copy(isEnabled = true, lastFiredAt = now, snoozedUntil = null)
+                it.copy(
+                    isEnabled = true, lastFiredAt = now, lastAcknowledgedAt = now,
+                    snoozedUntil = null,
+                )
             } else {
                 it.copy(isEnabled = false)
             }
@@ -322,7 +325,11 @@ class ReminderEngine(
             val reminder = reminder(fire.reminderId) ?: continue
             val stamp = fire.stampDate.roundedToSecond()
             val delivered = maxOf(fire.stampDate, fire.deliveredAt).roundedToSecond()
-            if (stamp <= reminder.anchor) continue
+            // A snoozed wall-clock slot comes back under its own stamp, which
+            // is the anchor already; the snooze it honoured tells it apart.
+            val honoursSnooze =
+                reminder.snoozedUntil?.let { it.roundedToSecond() <= delivered } == true
+            if (stamp < reminder.anchor || (stamp == reminder.anchor && !honoursSnooze)) continue
             // Defence in depth against a rewound anchor: the delivery moment
             // is fixed for a given fire, so an event already dated there means
             // this fire is on record.
@@ -334,7 +341,7 @@ class ReminderEngine(
             // The fire that honoured a snooze consumes it. Deliberately
             // stricter than tick()'s unconditional clear: a snooze set *after*
             // this fire was delivered is a promise about the future.
-            val snoozed = reminder.snoozedUntil?.takeIf { it > stamp }
+            val snoozed = reminder.snoozedUntil?.takeIf { !honoursSnooze }
             change(reminder.id) { it.copy(lastFiredAt = stamp, snoozedUntil = snoozed) }
             record(ReminderEvent.Outcome.FIRED, reminder, delivered)
             changed = true
@@ -515,7 +522,12 @@ class ReminderEngine(
 
     // MARK: User responses
 
-    fun complete(id: UUID) {
+    /**
+     * [answersFire] is for a Done on something a fire put up: a notification,
+     * a card or a takeover. It answers that fire, however old, and so never
+     * takes a slot still to come, as a Done from the list does.
+     */
+    fun complete(id: UUID, answersFire: Boolean = false) {
         val now = dates.now()
         val zone = zone()
         val found = change(id) { reminder ->
@@ -525,7 +537,10 @@ class ReminderEngine(
                 reminder.schedule is Schedule.Interval -> now
                 // Acknowledging a fire that just happened: keep the fire stamp
                 // so the next slot stays on schedule.
-                reminder.isAwaitingAcknowledgement -> reminder.lastFiredAt
+                answersFire || reminder.isAwaitingAcknowledgement -> reminder.lastFiredAt
+                // Done ahead of time already: a second press must not take the
+                // slot after it as well.
+                reminder.lastFiredAt?.let { it > now } == true -> reminder.lastFiredAt
                 // Otherwise the task was done ahead of its slot, so consume
                 // the upcoming slot rather than firing it a few hours after
                 // they said "done"; or the slot already elapsed without firing
@@ -534,7 +549,14 @@ class ReminderEngine(
                     ?: Scheduler.latestElapsedSlot(reminder, now, zone)
                     ?: now
             }
-            reminder.copy(lastFiredAt = firedAt, lastAcknowledgedAt = now, snoozedUntil = null)
+            reminder.copy(
+                lastFiredAt = firedAt,
+                // A slot done ahead of time is answered as of that slot, or the
+                // stamp would look like a fire still waiting for its answer
+                // when the next one is done early too.
+                lastAcknowledgedAt = maxOf(now, firedAt ?: now),
+                snoozedUntil = null,
+            )
         }
         if (!found) return
         record(ReminderEvent.Outcome.COMPLETED, reminder(id)!!, now)
@@ -561,8 +583,46 @@ class ReminderEngine(
 
     fun dismiss(id: UUID) {
         val now = dates.now()
-        if (!change(id) { it.copy(lastAcknowledgedAt = now) }) return
+        if (!change(id) { it.copy(lastAcknowledgedAt = maxOf(now, it.lastAcknowledgedAt ?: now)) }) {
+            return
+        }
         record(ReminderEvent.Outcome.DISMISSED, reminder(id)!!, now)
+        persistAndRefresh()
+    }
+
+    /** The Critical reminders whose last fire has had no answer of any kind. */
+    fun unansweredCriticals(): List<Reminder> = reminders.filter { reminder ->
+        reminder.isEnabled && reminder.priority == Priority.CRITICAL &&
+            events.lastOrNull {
+                it.reminderId == reminder.id && it.outcome != ReminderEvent.Outcome.MISSED
+            }?.outcome == ReminderEvent.Outcome.FIRED
+    }
+
+    /**
+     * The clock was set back [by] so much. Times noted under the old one move
+     * with it: left in the future, they would hold a repeating reminder back
+     * until the clock had caught up with them.
+     */
+    fun clockMovedBack(by: Duration) {
+        val now = dates.now()
+        setReminders(
+            reminders.map { reminder ->
+                val isInterval = reminder.schedule is Schedule.Interval
+                // A daily slot stays the slot it is, unless it has yet to come.
+                fun moved(date: Instant): Instant =
+                    if (isInterval || date > now) minOf(date.minus(by), now) else date
+                reminder.copy(
+                    createdAt = moved(reminder.createdAt),
+                    lastFiredAt = reminder.lastFiredAt?.let(::moved),
+                    lastAcknowledgedAt = reminder.lastAcknowledgedAt?.let(::moved),
+                    snoozedUntil = reminder.snoozedUntil?.minus(by),
+                )
+            },
+        )
+        settings = settings.copy(
+            pausedAt = settings.pausedAt?.minus(by), pausedUntil = settings.pausedUntil?.minus(by),
+        )
+        warnedTakeovers.clear()
         persistAndRefresh()
     }
 
@@ -577,7 +637,7 @@ class ReminderEngine(
             // that is when the countdowns stopped.
             pausedAt = if (paused) settings.pausedAt ?: dates.now() else null,
         )
-        if (paused) presenter?.dismissAll()
+        if (paused) dismissEverything()
         persistAndRefresh()
     }
 
@@ -588,8 +648,14 @@ class ReminderEngine(
             pausedAt = settings.pausedAt ?: now,
             pausedUntil = now.plus(Duration.ofMinutes(minutes.toLong())),
         )
-        presenter?.dismissAll()
+        dismissEverything()
         persistAndRefresh()
+    }
+
+    /** The warnings go too, so one is due again if its takeover still is. */
+    private fun dismissEverything() {
+        warnedTakeovers.clear()
+        presenter?.dismissAll()
     }
 
     fun resume() {

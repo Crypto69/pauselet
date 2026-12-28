@@ -43,7 +43,10 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
     private class Utterance(
         val id: String, val text: String, val voice: String?, val rate: Int,
         val onFinish: (() -> Unit)?,
-    )
+    ) {
+        /** Whether the engine has already been started afresh to say this. */
+        var isRetry = false
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
@@ -67,8 +70,8 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
     /** Starts the engine if need be, so that [State.voices] fills in. */
     fun warmUp() {
         if (engine != null) {
-            if (isReady) readVoices()
-            return
+            if (!isReady || readVoices()) return
+            forgetEngine()
         }
         engine = TextToSpeech(context) { status -> main.post { started(status) } }
     }
@@ -76,12 +79,10 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
     private fun started(status: Int) {
         val engine = engine ?: return
         if (status != TextToSpeech.SUCCESS) {
-            // No speech engine. Forget it, so that one installed later is found;
-            // the coach's own time limit carries the exercise on meanwhile.
-            engine.shutdown()
-            this.engine = null
-            current = null
-            _state.value = State()
+            // No speech engine. Forget it, so that one installed later is found.
+            forgetEngine()
+            _state.value = _state.value.copy(voices = emptyList())
+            current?.let { finished(it.id) }
             return
         }
         isReady = true
@@ -91,10 +92,21 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         current?.let(::say)
     }
 
-    private fun readVoices() {
-        val engine = engine ?: return
+    /**
+     * The connection to the engine ends when the engine is updated, and
+     * `TextToSpeech` does not mend it.
+     */
+    private fun forgetEngine() {
+        engine?.shutdown()
+        engine = null
+        isReady = false
+    }
+
+    /** @return false if the engine no longer answers. */
+    private fun readVoices(): Boolean {
         // Some engines throw here rather than return nothing.
-        val installed = runCatching { engine.voices }.getOrNull().orEmpty().map {
+        val answer = runCatching { engine?.voices }.getOrNull()
+        val installed = answer.orEmpty().map {
             VoiceCatalog.Installed(
                 id = it.name, locale = it.locale, quality = it.quality,
                 needsNetwork = it.isNetworkConnectionRequired,
@@ -104,6 +116,7 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         }
         val voices = VoiceCatalog.offered(installed, homeRegion = Locale.getDefault().country)
         _state.value = _state.value.copy(voices = voices)
+        return answer != null
     }
 
     override fun speak(text: String, onFinish: (() -> Unit)?) =
@@ -120,16 +133,26 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         current = utterance
         _state.value = _state.value.copy(isSpeaking = true)
         if (isReady) say(utterance) else warmUp()
+        // An engine that ends in the middle of a line never says so.
+        main.postDelayed({
+            if (current === utterance) {
+                forgetEngine()
+                finished(utterance.id)
+            }
+        }, LINE_LIMIT_MILLIS)
     }
 
     private fun say(utterance: Utterance) {
         val engine = engine ?: return
+        // An engine that has only just started may not have listed any yet.
+        if (_state.value.voices.isEmpty()) readVoices()
         val chosen = VoiceCatalog.resolve(utterance.voice, _state.value.voices)
-        val voice = runCatching { engine.voices }.getOrNull()?.firstOrNull { it.name == chosen?.id }
+        val voices = runCatching { engine.voices }.getOrNull() ?: return lost(utterance)
+        val voice = voices.firstOrNull { it.name == chosen?.id }
         if (voice == null) {
             // Nothing suitable is installed. Say nothing rather than let the
             // engine reach for a voice on a server.
-            finished(utterance.id, completely = false)
+            main.post { finished(utterance.id) }
             return
         }
         engine.voice = voice
@@ -138,7 +161,18 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         val result = engine.speak(
             utterance.text, TextToSpeech.QUEUE_FLUSH, null, utterance.id,
         )
-        if (result != TextToSpeech.SUCCESS) finished(utterance.id, completely = false)
+        if (result != TextToSpeech.SUCCESS) lost(utterance)
+    }
+
+    /** The engine did not take the line: start it afresh and try once more. */
+    private fun lost(utterance: Utterance) {
+        if (utterance.isRetry) {
+            main.post { finished(utterance.id) }
+            return
+        }
+        utterance.isRetry = true
+        forgetEngine()
+        warmUp()
     }
 
     override fun stop() {
@@ -149,13 +183,16 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         _state.value = _state.value.copy(isSpeaking = false)
     }
 
-    /** Ignored for a line that has since been cut off. */
-    private fun finished(id: String, completely: Boolean) {
+    /**
+     * Said, or impossible to say: either way whoever is waiting goes on. Ignored
+     * for a line that has since been cut off.
+     */
+    private fun finished(id: String) {
         val utterance = current?.takeIf { it.id == id } ?: return
         current = null
         audio.abandonAudioFocusRequest(focus)
         _state.value = _state.value.copy(isSpeaking = false)
-        if (completely) utterance.onFinish?.invoke()
+        utterance.onFinish?.invoke()
     }
 
     /** Called on the engine's own thread. */
@@ -163,16 +200,21 @@ class SpeechCoach(private val context: Context) : SpeechCoaching {
         override fun onStart(id: String) = Unit
 
         override fun onDone(id: String) {
-            main.post { finished(id, completely = true) }
+            main.post { finished(id) }
         }
 
         @Deprecated("Deprecated in Java")
         override fun onError(id: String) {
-            main.post { finished(id, completely = false) }
+            main.post { finished(id) }
         }
 
         override fun onError(id: String, errorCode: Int) {
-            main.post { finished(id, completely = false) }
+            main.post { finished(id) }
         }
+    }
+
+    private companion object {
+        /** Far longer than any cue takes, even at the slowest pace. */
+        const val LINE_LIMIT_MILLIS = 20_000L
     }
 }

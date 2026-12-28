@@ -78,11 +78,6 @@ class AppModel(
         val subtleCard: SubtleCard? = null,
         /** The reminders whose alarm is sounding right now. */
         val ringing: Set<UUID> = emptySet(),
-        /**
-         * Counts up each time the store's rating sheet should be requested;
-         * the main screen makes the request.
-         */
-        val ratingRequests: Int = 0,
     )
 
     private val _surfaces = MutableStateFlow(Surfaces())
@@ -105,6 +100,13 @@ class AppModel(
      * fresh; see [ReminderEngine.shouldPresentQueued].
      */
     private var takeoverQueue = listOf<Queued>()
+
+    /**
+     * Requests the store's rating sheet, and answers whether the request
+     * reached the store. Set by the main screen while it is showing.
+     */
+    var requestRating: (suspend () -> Boolean)? = null
+
     private var subtleQueue = listOf<Reminder>()
     private var subtleTimer: Job? = null
     private var ticker: Job? = null
@@ -115,6 +117,7 @@ class AppModel(
      * missed; a process started by an alarm is there to deliver it.
      */
     private var hasCaughtUp = false
+    private var hasRestarted = false
 
     init {
         ai.model = AIImportModel.resolve(engine.settings.aiImportModel)
@@ -137,12 +140,38 @@ class AppModel(
     }
 
     /**
-     * The phone restarted, or its clock or time zone moved. Whatever fell due
+     * The phone's clock or time zone moved, or it was off. Whatever fell due
      * in between was owed to a moment that has passed.
      */
     fun wakeAfterDowntime() {
         engine.absorbBacklogFromDowntime()
         wake()
+    }
+
+    /**
+     * The phone has started up and been unlocked. A restart clears the shade,
+     * and an alarm nobody has answered is owed its place there. Android may say
+     * so twice; what was cleared after the first time stays cleared.
+     */
+    fun wakeAfterRestart() {
+        if (hasRestarted) return wake()
+        hasRestarted = true
+        wakeAfterDowntime()
+        if (engine.settings.isPaused) return
+        val shown = platform.shown().mapTo(mutableSetOf()) { it.tag }
+        for (reminder in engine.unansweredCriticals()) {
+            if (Note.reminderTag(reminder.id) in shown || takeover?.reminder?.id == reminder.id) {
+                continue
+            }
+            platform.post(Note.waiting(reminder))
+        }
+    }
+
+    /** The clock was moved [by] so much, or by nothing worth speaking of. */
+    fun clockMoved(by: Duration) {
+        if (by.isZero) return wake()
+        if (by.isNegative) engine.clockMovedBack(by.negated())
+        wakeAfterDowntime()
     }
 
     private fun tick() {
@@ -158,9 +187,10 @@ class AppModel(
      */
     fun <T> change(block: ReminderEngine.() -> T): T = engine.block().also { rearm() }
 
-    /** Done from the list or the subtle card: nothing is left asking for it. */
+    /** Done from the list, at any time: nothing is left asking for it. */
     fun markDone(id: UUID) {
-        record(TakeoverAction.COMPLETE, id)
+        settle(id)
+        engine.complete(id)
         rearm()
     }
 
@@ -210,7 +240,7 @@ class AppModel(
         if (!wasVisible) startTicking()
         // Opening the app while an alarm rings answers "what is that?".
         if (screen == Screen.MAIN) {
-            for (id in ringing) engine.reminder(id)?.let { showTakeover(it) }
+            for (id in ringing) engine.reminder(id)?.let { showRinging(it) }
         }
         if (takeover != null) {
             // The takeover is here again, so its copy in the shade goes.
@@ -221,6 +251,7 @@ class AppModel(
 
     fun screenDisappeared(screen: Screen) {
         visibleScreens -= screen
+        if (screen == Screen.MAIN) handOverSubtle()
         if (!isVisible) {
             ticker?.cancel()
             ticker = null
@@ -326,8 +357,10 @@ class AppModel(
 
     private fun ring(reminder: Reminder, settings: Settings) {
         // Left unanswered last time round. This is a new break, so it gets its
-        // whole countdown again when it opens.
+        // whole countdown again when it opens. Its silent copy goes first:
+        // Android only opens the takeover for a notification that is new.
         if (takeover?.reminder?.id == reminder.id && !isVisible) raise(null)
+        platform.cancel(Note.reminderTag(reminder.id))
         _surfaces.update { it.copy(ringing = it.ringing + reminder.id) }
         platform.post(Note.ringing(reminder, settings))
         platform.armRingLimit(
@@ -404,6 +437,22 @@ class AppModel(
     }
 
     /**
+     * A ringing reminder outranks a takeover the person has already walked away
+     * from: that one is theirs to come back to from its notification.
+     */
+    private fun showRinging(reminder: Reminder) {
+        val current = takeover
+        if (current == null || current.isPreview || current.reminder.id == reminder.id ||
+            current.reminder.id in ringing
+        ) {
+            return showTakeover(reminder)
+        }
+        platform.post(Note.waiting(current.reminder))
+        leaveQueue(reminder.id)
+        raise(newSession(reminder, isPreview = false))
+    }
+
+    /**
      * The takeover screen was opened for [id]: by the phone itself because an
      * alarm is ringing on the lock screen, or by the user tapping the
      * notification.
@@ -415,13 +464,16 @@ class AppModel(
         // Answered from the notification while the phone was bringing this up.
         if (!byPerson && id !in ringing) return takeover != null
         val current = takeover
-        if (current == null || current.reminder.id == id || !byPerson) {
+        if (!byPerson) {
+            showRinging(reminder)
+        } else if (current == null || current.reminder.id == id) {
             showTakeover(reminder)
         } else {
             // They asked to see this one, so it goes in front; the one it
             // displaces waits its turn.
             if (!current.isPreview) {
                 takeoverQueue = listOf(Queued(current.reminder, clock())) + takeoverQueue
+                if (current.reminder.id !in ringing) platform.post(Note.waiting(current.reminder))
             }
             leaveQueue(id)
             raise(newSession(reminder, isPreview = false))
@@ -434,24 +486,23 @@ class AppModel(
     }
 
     /**
-     * The takeover left the screen unanswered: hand it to a notification, or
-     * it would exist only inside a process the phone may end at any time.
+     * The takeover left the screen unanswered: hand it, and those queued behind
+     * it, to notifications. Otherwise they would exist only inside a process the
+     * phone may end at any time.
      *
      * @param byPerson the user left (Home, another app, the power button), so
-     *   they know about it and the ringing stops. Otherwise the phone is only
+     *   they know about it and all the ringing stops. Otherwise the phone is only
      *   shuffling screens, and an alarm that is still ringing keeps ringing.
      */
     fun takeoverLeft(byPerson: Boolean) {
         val session = takeover ?: return
         session.coach.sceneDidLeave()
         if (session.isPreview) return
-        val id = session.reminder.id
-        if (id in ringing) {
-            if (!byPerson) return
-            stopRinging(id)
-            platform.cancel(Note.reminderTag(id))
+        if (byPerson) silenceTakeover()
+        for (reminder in listOf(session.reminder) + takeoverQueue.map { it.reminder }) {
+            // One that still rings has its notification already.
+            if (reminder.id !in ringing) platform.post(Note.waiting(reminder))
         }
-        platform.post(Note.waiting(session.reminder))
     }
 
     private fun withdrawCopy(session: TakeoverSession) {
@@ -481,23 +532,26 @@ class AppModel(
                     Screen.MAIN !in visibleScreens || takeover != null ||
                         _surfaces.value.subtleCard != null
                 },
-                ask = {
-                    _surfaces.update { it.copy(ratingRequests = it.ratingRequests + 1) }
-                    true
-                },
+                ask = { requestRating?.invoke() ?: false },
             )
         }
     }
 
+    /** An answer to a fire: from its takeover, card or notification. */
     private fun record(action: TakeoverAction, id: UUID) {
+        settle(id)
+        when (action) {
+            TakeoverAction.COMPLETE -> engine.complete(id, answersFire = true)
+            TakeoverAction.SNOOZE -> engine.snooze(id)
+        }
+    }
+
+    /** Takes down whatever still asks for the reminder. */
+    private fun settle(id: UUID) {
         leaveQueue(id)
         stopRinging(id)
         platform.cancel(Note.reminderTag(id))
         platform.cancel(Note.warningTag(id))
-        when (action) {
-            TakeoverAction.COMPLETE -> engine.complete(id)
-            TakeoverAction.SNOOZE -> engine.snooze(id)
-        }
     }
 
     /** Answered elsewhere, so it must not come up when its turn does. */
@@ -506,7 +560,8 @@ class AppModel(
     }
 
     /**
-     * Closes the takeover and shows the next queued one that is still fresh.
+     * Closes the takeover and shows the next queued one that is still fresh, or
+     * still ringing.
      * Stale entries are dropped and recorded as missed: acknowledging one
      * takeover after falling asleep must not hand the user the next, and the
      * next.
@@ -514,17 +569,25 @@ class AppModel(
     private fun advanceTakeoverQueue(acknowledgedId: UUID) {
         val now = clock()
         val (kept, dropped) = takeoverQueue.partition {
-            ReminderEngine.shouldPresentQueued(it.reminder.id, it.queuedAt, acknowledgedId, now)
+            it.reminder.id in ringing ||
+                ReminderEngine.shouldPresentQueued(it.reminder.id, it.queuedAt, acknowledgedId, now)
         }
         // One with a notification up can still be answered there.
         val waiting = platform.shown().mapTo(mutableSetOf()) { it.tag }
         engine.recordMissedPresentations(
             dropped.map { it.reminder }.filter { Note.reminderTag(it.id) !in waiting },
         )
+        if (Screen.TAKEOVER !in visibleScreens) {
+            // Answered in the shade. The others are there as well, and each
+            // countdown must wait until someone opens it.
+            takeoverQueue = emptyList()
+            return raise(null)
+        }
         takeoverQueue = kept.drop(1)
         val next = kept.firstOrNull()?.let { newSession(it.reminder, isPreview = false) }
         raise(next)
-        next?.let { withdrawCopy(it) }
+        // If it still rings, its notification is what makes the sound.
+        next?.takeIf { it.reminder.id !in ringing }?.let { withdrawCopy(it) }
     }
 
     // MARK: Subtle card
@@ -546,9 +609,25 @@ class AppModel(
     /** The user ticked the card ([completed]) or swiped it away. */
     fun answerSubtle(card: SubtleCard, completed: Boolean) {
         if (_surfaces.value.subtleCard?.id != card.id) return
-        if (completed && !card.isPreview) markDone(card.reminder.id)
+        if (completed && !card.isPreview) {
+            record(TakeoverAction.COMPLETE, card.reminder.id)
+            rearm()
+        }
         subtleTimer?.cancel()
         advanceSubtleQueue()
+    }
+
+    /**
+     * The cards live on the main screen. When it goes, those on it or waiting
+     * would come and go unseen, so they become notifications.
+     */
+    private fun handOverSubtle() {
+        val card = _surfaces.value.subtleCard
+        val unseen = listOfNotNull(card?.takeIf { !it.isPreview }?.reminder) + subtleQueue
+        subtleTimer?.cancel()
+        subtleQueue = emptyList()
+        if (card != null) _surfaces.update { it.copy(subtleCard = null) }
+        for (reminder in unseen) platform.post(Note.reminder(reminder, engine.settings))
     }
 
     private fun advanceSubtleQueue() {
@@ -612,12 +691,13 @@ class AppModel(
         when {
             // A swipe is not a way round the lock: a silent copy returns.
             isHeld -> platform.post(Note.waiting(reminder))
-            // Clearing the copy of a takeover that is still up is tidying, not
-            // answering it: its own Done must still count.
-            session != null -> Unit
+            // Clearing the notification of a takeover that is on screen is
+            // tidying, not answering it: its own Done must still count.
+            session != null && Screen.TAKEOVER in visibleScreens -> Unit
             else -> {
                 leaveQueue(reminder.id)
                 engine.dismiss(reminder.id)
+                if (session != null) advanceTakeoverQueue(reminder.id)
             }
         }
     }

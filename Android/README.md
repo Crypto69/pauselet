@@ -59,6 +59,9 @@ to reconcile afterwards.
   appears in the app. If not it is a notification, and a Critical one rings on
   the alarm volume, on Silent and through Do Not Disturb's usual setting, and
   takes over the lock screen.
+- **After a restart or a change of clock** what fell due meanwhile is written off
+  as missed, as on the iPhone. A clock set back takes the reminders' own times
+  back with it, so none of them waits for the clock to catch up.
 - **Ringing** is the notification's own sound, repeated by Android, so it goes
   on even if the app's process ends. It stops at a touch, a key, an answer, or
   after ten minutes; the notification stays.
@@ -77,6 +80,9 @@ interface, so they are tested without a phone.
 - The screen stays on while a countdown or the coach is running.
 - Swiping a ringing alarm away dismisses it, unless its takeover is locked; then
   a silent copy comes back.
+- A Critical reminder nobody answered is back in the shade after a restart.
+- Some faults in the shared core are fixed here and not yet on the other
+  platforms; [PARITY.md](../PARITY.md) lists them.
 
 ## What Android does not allow
 

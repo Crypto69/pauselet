@@ -39,6 +39,22 @@ feature by feature. It was checked on emulators for Android 8, 14, 16 and 17;
 **no real phone has run it yet**. `Android/README.md` lists where it differs from
 the iPhone on purpose, and `Android/TESTING.md` what still needs a phone.
 
+**Faults the port turned up.** These were in the shared core on every platform.
+Android has the fix and a test for each. The Swift core and the Windows port
+have the same fixes on `fix/macos-bugs`, `fix/ios-bugs` and `fix/windows-bugs`;
+until those are merged, they still have the fault:
+
+- Done ahead of time on a daily or weekly reminder works only every other day.
+- Done on a notification, card or takeover of something already answered also
+  takes the next occurrence.
+- Pausing and resuming inside a Critical reminder's warning time loses the
+  warning.
+- If `data.json` exists but cannot be read, the starter reminders are saved over
+  it.
+- Import from Text reads "8-10 reps" and "hold 1-2 minutes" wrongly, finds the
+  "eight" in "weight x 15", and joins exercises that are on consecutive lines
+  (its own example) or separated by a line of spaces.
+
 ## The short version
 
 | | macOS | iOS | Windows | Android |

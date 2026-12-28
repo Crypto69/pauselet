@@ -7,12 +7,15 @@ say whether an alarm wakes a sleeping phone. This page is for that.
 
 Use Google APIs images for API 26, 34, 36 and 37. Install the debug build, allow
 notifications, and **reboot a new emulator once**: Android 8 mutes every
-notification until its first restart.
+notification until its first restart. Start them with `-no-audio`; the checks
+read whether something is sounding and do not need it to be heard.
 
 ```sh
 sh Android/scripts/check_delivery.sh emulator-5554 critical
+sh Android/scripts/check_delivery.sh emulator-5554 again
 sh Android/scripts/check_delivery.sh emulator-5554 doze
 sh Android/scripts/check_delivery.sh emulator-5554 restart
+sh Android/scripts/check_delivery.sh emulator-5554 during
 ```
 
 | Check | Expect |
@@ -22,9 +25,12 @@ sh Android/scripts/check_delivery.sh emulator-5554 restart
 | … volume key | `sounding: 0`, the takeover still up, no notification |
 | … Home | a silent copy, on `critical.silent` |
 | … back in the app | the takeover again, and no copy |
+| `again`, power button | `sounding: 0`, `Asleep`, a copy on `critical.silent` |
+| … due again | as `critical`, when due, and `Awake` |
 | `doze`, when due | Doze is `IDLE`, a notification on `normal.silent` |
 | `restart`, not unlocked | `sounding: 1`, a notification called `before-unlock` (not on API 26 images, which are not encrypted, so the reminder itself shows) |
-| … unlocked | `sounding: 0`, the reminder by name |
+| `during`, not unlocked | the same, though it fell due before the phone had started |
+| … unlocked, 10 seconds on | `sounding: 0`, the reminder by name |
 | History, every time | `fired` on the second it was due |
 
 Then, by hand:

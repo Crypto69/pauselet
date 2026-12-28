@@ -96,6 +96,27 @@ class ExternalFireTests {
         assertEquals(date(2026, 3, 10, 12, 0), engine.reminder(reminder.id)?.snoozedUntil)
     }
 
+    /**
+     * A snoozed daily reminder comes back stamped with its own slot, which is
+     * on record already; the delivery still uses the snooze up.
+     */
+    @Test
+    fun aSnoozedSlotDeliveredOutsideTheAppIsRecordedOnce() {
+        val slot = date(2026, 3, 10, 17, 0)
+        val reminder = hourly("Tablets", lastFiredAt = slot, snoozedUntil = date(2026, 3, 10, 17, 10))
+            .copy(schedule = Schedule.DailyAt(17, 0, 1))
+        val engine = makeEngine(listOf(reminder), date(2026, 3, 10, 17, 11))
+
+        // The first delivery, reported again.
+        engine.recordExternalFire(reminder.id, slot)
+        assertEquals(date(2026, 3, 10, 17, 10), engine.reminder(reminder.id)?.snoozedUntil)
+
+        repeat(2) { engine.recordExternalFire(reminder.id, slot, date(2026, 3, 10, 17, 10)) }
+        assertEquals(null, engine.reminder(reminder.id)?.snoozedUntil)
+        assertEquals(listOf(date(2026, 3, 10, 17, 10)), engine.events.map { it.date })
+        assertTrue(engine.tick().isEmpty(), "Not shown a second time")
+    }
+
     @Test
     fun unknownReminderIsANoOp() {
         val engine = makeEngine(emptyList(), date(2026, 3, 10, 10, 0))

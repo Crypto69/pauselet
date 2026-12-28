@@ -1,6 +1,7 @@
 package com.pauselet.pauselet
 
 import com.pauselet.core.Priority
+import com.pauselet.core.QuietHours
 import com.pauselet.core.Reminder
 import com.pauselet.core.Schedule
 import com.pauselet.core.Settings
@@ -90,10 +91,42 @@ class BootSnapshotTests {
         assertEquals(good, BootSnapshot.decode(text))
     }
 
+    /** Switched on again after days, or left locked for longer than was written down. */
+    @Test
+    fun `after its last fire each reminder goes on as before`() {
+        val often = critical(schedule = Schedule.Interval(20))
+        val weekly = critical(schedule = Schedule.WeeklyAt(8, 0, setOf(2)))
+        for (days in listOf(2L, 30, 400)) {
+            val moment = START.plus(hours(days * 24)).plus(minutes(5))
+            val next = build(often).next(after = moment)!!
+            assertTrue(next.fireDate > moment, "$days")
+            assertTrue(next.fireDate <= moment.plus(minutes(20)), "$days")
+            val due = build(often).due(moment, moment.plus(hours(1)))
+            assertEquals(3, due.size, "$days")
+            assertEquals(due.map { it.fireDate }, due.map { it.stampDate })
+        }
+        val later = march(9, 9).plus(hours(24L * 7 * 100))
+        assertEquals(march(9, 8).plus(hours(24L * 7 * 101)), build(weekly).next(later)?.fireDate)
+    }
+
+    @Test
+    fun `quiet hours still hold in the days after the list ends`() {
+        val quiet = Settings(
+            quietHours = QuietHours(
+                isEnabled = true, startHour = 22, startMinute = 0, endHour = 7, endMinute = 0,
+                allowsCritical = false,
+            ),
+        )
+        val snapshot = build(critical(schedule = Schedule.Interval(30)), settings = quiet)
+        val night = march(20, 22, 30)
+        assertEquals(emptyList(), snapshot.due(night, night.plus(hours(8))))
+        assertEquals(march(21, 7), snapshot.next(after = night)?.fireDate)
+    }
+
     @Test
     fun `a fire is due once, from its own second on`() {
         val (first, second) = listOf(fire(march(9, 10)), fire(march(9, 11)))
-        val snapshot = BootSnapshot(listOf(first, second))
+        val snapshot = BootSnapshot(listOf(first, second)) // Of two reminders.
         assertEquals(emptyList(), snapshot.due(START, march(9, 9, 59)))
         assertEquals(listOf(first), snapshot.due(START, march(9, 10)))
         assertEquals(listOf(second), snapshot.due(march(9, 10), march(9, 11)))

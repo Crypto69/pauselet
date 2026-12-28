@@ -1,16 +1,33 @@
 package com.pauselet.pauselet
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.LayoutDirection
+import com.pauselet.pauselet.ui.SwipeRow
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Test
@@ -71,6 +88,60 @@ class EverydayFlowTests : DeviceTest() {
         save().assertIsNotEnabled()
         compose.onNodeWithTag("exerciseName").performScrollTo().performTextInput("Squats")
         save().assertIsEnabled()
+    }
+
+    @Test
+    fun aTypedNumberAndItsButtonsAgree() {
+        openEditor("Physio")
+        compose.onNodeWithText("Exercise").performClick()
+        val reps = compose.onNode(hasContentDescription("Reps") and hasSetTextAction())
+        reps.performScrollTo().performTextReplacement("10")
+        reps.assertTextEquals("10")
+        repeat(2) { compose.onNodeWithContentDescription("Increase Reps").performClick() }
+        reps.assertTextEquals("12")
+        // Emptied, it stays empty until something is typed or pressed.
+        reps.performTextReplacement("")
+        reps.assertTextEquals("")
+        compose.onNodeWithContentDescription("Decrease Reps").performClick()
+        reps.assertTextEquals("11")
+    }
+
+    /** The row goes where the finger goes, whichever way the phone is read. */
+    @Test
+    fun aRowFollowsTheFingerInBothDirections() {
+        launch()
+        waitForText("Next up")
+        for (direction in LayoutDirection.entries) {
+            var done = 0
+            show {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    SwipeRow(onDone = { done += 1 }, onEdit = {}, onDelete = {}) {
+                        Text("Row", Modifier.fillMaxWidth().testTag("row"))
+                    }
+                }
+            }
+            waitForTag("row")
+            val row = compose.onNodeWithTag("row")
+            val start = row.fetchSemanticsNode().positionInRoot.x
+            val step = 60f
+            row.performTouchInput {
+                down(center)
+                repeat(5) { moveBy(Offset(step, 0f)) }
+            }
+            compose.waitForIdle()
+            assertTrue(row.fetchSemanticsNode().positionInRoot.x > start, "$direction")
+            row.performTouchInput {
+                repeat(5) { moveBy(Offset(-step, 0f)) }
+                up()
+            }
+            compose.waitForIdle()
+            // All the way towards the reading direction's end is Done.
+            row.performTouchInput {
+                if (direction == LayoutDirection.Ltr) swipeRight() else swipeLeft()
+            }
+            compose.waitForIdle()
+            assertEquals(1, done, "$direction")
+        }
     }
 
     @Test

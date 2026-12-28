@@ -360,6 +360,52 @@ class ExerciseImporterTests {
     }
 
     @Test
+    fun theLowerEndOfARangeIsTaken() {
+        assertEquals("Squats | 3×8 | 0 | 0 | 0", describe(parseOne("3 sets of 8-10 reps squats")))
+        assertEquals("Squats | 3×8 | 0 | 0 | 0", describe(parseOne("squats 3 x 8 to 10")))
+        assertEquals("Plank | 3×1 | 60 | 0 | 0", describe(parseOne("Plank 3 x 1, hold 1-2 minutes")))
+        assertEquals("Plank | 3×1 | 0 | 0 | 30", describe(parseOne("Plank 3 x 1, rest 30–60 seconds between sets")))
+    }
+
+    @Test
+    fun aNumberInsideAWordIsNotANumber() {
+        assertEquals("Ankle weight | 1×15 | 0 | 0 | 0", describe(parseOne("Ankle weight x 15")))
+        assertEquals("Bodyweight | 1×20 | 0 | 0 | 0", describe(parseOne("Bodyweight x 20")))
+        assertEquals("Tennis ball rolls | 3×10 | 0 | 0 | 0", describe(parseOne("3 sets of tennis ball rolls")))
+        assertEquals("Heel raises | 3×10 | 0 | 0 | 0", describe(parseOne("Heel raises three x ten")))
+    }
+
+    /** The example shown in the empty box. */
+    @Test
+    fun consecutiveLinesWithTheirOwnSetsAreSeparateExercises() {
+        val parsed = ExerciseImporter.parse(
+            "3 sets of 10 chin tucks, hold 5 seconds, rest 30 seconds between sets\nWall slides 3 x 15",
+        )
+        assertEquals(
+            listOf("Chin tucks | 3×10 | 5 | 0 | 30", "Wall slides | 3×15 | 0 | 0 | 0"),
+            parsed.map(::describe),
+        )
+    }
+
+    @Test
+    fun oneExerciseOverSeveralLinesStaysTogether() {
+        assertEquals(
+            "Chin tucks | 3×10 | 5 | 0 | 0",
+            describe(parseOne("Chin tucks\n3 sets of 10\nHold 5 seconds\nKeep your chin level")),
+        )
+    }
+
+    @Test
+    fun aLineOfSpacesSeparatesLikeABlankOne() {
+        for (blank in listOf(" ", "\t", "\u00a0 ")) {
+            assertEquals(
+                listOf("Chin tucks", "Wall slides"),
+                names("Chin tucks 3 x 10\n$blank\nWall slides 2 x 15"),
+            )
+        }
+    }
+
+    @Test
     fun windowsLineEndingsParseTheSame() {
         assertEquals(
             listOf("Chin tucks", "Wall slides"),

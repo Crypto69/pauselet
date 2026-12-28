@@ -22,8 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
 interface SpeechCoaching {
     /**
      * Interrupts whatever is being said and says [text]. [onFinish] runs when
-     * the whole line has been said, not when it is cut off by [stop] or by the
-     * next [speak], since whoever cut it off has moved on.
+     * the whole line has been said, or at once if it cannot be said at all. Not
+     * when it is cut off by [stop] or by the next [speak], since whoever cut it
+     * off has moved on.
      */
     fun speak(text: String, onFinish: (() -> Unit)? = null)
     fun stop()

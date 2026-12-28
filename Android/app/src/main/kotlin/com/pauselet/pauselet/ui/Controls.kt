@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -255,14 +256,18 @@ private fun NumberField(
     description: String,
     modifier: Modifier = Modifier,
 ) {
-    var typed by remember { mutableStateOf<String?>(null) }
+    /** The text as typed, and the number it was taken to mean. */
+    var typed by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val focus = LocalFocusManager.current
+    // Changed by the buttons beside it: what was typed no longer holds.
+    LaunchedEffect(value) { if (typed?.second != value) typed = null }
     OutlinedTextField(
-        value = typed ?: value.toString(),
+        value = typed?.first ?: value.toString(),
         onValueChange = { text ->
             val digits = text.filter { it in '0'..'9' }.take(4)
-            typed = digits
-            digits.toIntOrNull()?.let { onChange(it.coerceIn(range)) }
+            val number = digits.toIntOrNull()?.coerceIn(range)
+            typed = digits to (number ?: value)
+            number?.let(onChange)
         },
         modifier = modifier
             .width(76.dp)

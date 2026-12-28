@@ -126,6 +126,11 @@ class TestApp(private val scope: TestScope, reminders: List<Reminder>, settings:
 
     val now: Instant get() = origin.plusMillis(scope.testScheduler.currentTime)
 
+    private val ratingStore = object : RatingRecordStoring {
+        override var record = RatingPrompt.Record()
+    }
+    val lastRatingRequest get() = ratingStore.record.lastAskedAt
+
     var model = launch()
         private set
 
@@ -133,7 +138,11 @@ class TestApp(private val scope: TestScope, reminders: List<Reminder>, settings:
     val takeover get() = model.surfaces.value.takeover
     val card get() = model.surfaces.value.subtleCard
     val ringing get() = model.surfaces.value.ringing
-    val ratingRequests get() = model.surfaces.value.ratingRequests
+
+    /** Whether the store can be reached, and how often it has been asked. */
+    var isStoreReachable = true
+    var ratingRequests = 0
+        private set
 
     private fun launch() = AppModel(
         engine = ReminderEngine(store, DateProviding { now }) { UTC },
@@ -143,9 +152,7 @@ class TestApp(private val scope: TestScope, reminders: List<Reminder>, settings:
         rating = RatingPrompter(
             mode = RatingPrompter.Mode.ALWAYS,
             version = "1.5.0",
-            store = object : RatingRecordStoring {
-                override var record = RatingPrompt.Record()
-            },
+            store = ratingStore,
             scope = scope.backgroundScope,
             now = { now },
             zone = { UTC },
@@ -181,7 +188,13 @@ class TestApp(private val scope: TestScope, reminders: List<Reminder>, settings:
 
     // MARK: Screens
 
-    fun openApp() = model.screenAppeared(AppModel.Screen.MAIN)
+    fun openApp() {
+        model.requestRating = {
+            ratingRequests += 1
+            isStoreReachable
+        }
+        model.screenAppeared(AppModel.Screen.MAIN)
+    }
 
     fun leaveApp() = model.screenDisappeared(AppModel.Screen.MAIN)
 

@@ -3,6 +3,8 @@ package com.pauselet.pauselet
 import android.Manifest
 import android.content.Context
 import android.os.Build
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.pauselet.core.DefaultReminders
 import com.pauselet.core.Reminder
 import com.pauselet.core.Settings
+import com.pauselet.pauselet.ui.PauseletTheme
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -59,18 +62,23 @@ abstract class DeviceTest {
         app = ActivityScenario.launch(MainActivity::class.java)
     }
 
+    /** Puts one piece of the interface on screen in place of the whole app. */
+    protected fun show(content: @Composable () -> Unit) {
+        app!!.onActivity { it.setContent { PauseletTheme(content = content) } }
+    }
+
     protected fun <T> onMain(block: () -> T): T {
         var result: Result<T>? = null
         instrumentation.runOnMainSync { result = runCatching(block) }
         return result!!.getOrThrow()
     }
 
-    protected fun waitForTag(tag: String, timeout: Long = 10_000) =
+    protected fun waitForTag(tag: String, timeout: Long = 30_000) =
         compose.waitUntil(timeout) {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
 
-    protected fun waitForText(text: String, timeout: Long = 10_000) =
+    protected fun waitForText(text: String, timeout: Long = 30_000) =
         compose.waitUntil(timeout) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }

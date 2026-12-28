@@ -13,6 +13,8 @@ import com.pauselet.core.ReminderEngine
 import com.pauselet.pauselet.coach.SpeechCoach
 import com.pauselet.pauselet.delivery.AndroidPlatform
 import com.pauselet.pauselet.delivery.Backstop
+import com.pauselet.pauselet.delivery.ClockWatch
+import com.pauselet.pauselet.delivery.UnlockReceiver
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,11 @@ import kotlinx.coroutines.SupervisorJob
  * cannot be read yet.
  */
 class PauseletApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        UnlockReceiver.register(this)
+    }
+
     val speech: SpeechCoach by lazy { SpeechCoach(this) }
 
     val model: AppModel by lazy {
@@ -36,6 +43,7 @@ class PauseletApp : Application() {
             InMemoryDataStore(AppData(reminders = DefaultReminders.starterSet()))
         }
         Backstop.schedule(this)
+        ClockWatch(this).start()
         AppModel(
             engine = ReminderEngine(store),
             platform = AndroidPlatform(this),

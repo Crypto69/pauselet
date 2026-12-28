@@ -46,6 +46,13 @@ class TakeoverActivity : ComponentActivity() {
     private var wasAwake = false
     private val isAwake get() = getSystemService(PowerManager::class.java).isInteractive
 
+    /**
+     * Whether the model counts this screen as showing. It stops doing so the
+     * moment this one starts to close, not when Android gets round to stopping
+     * it: by then the next takeover may be up, in a screen of its own.
+     */
+    private var isShown = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = android.graphics.Color.TRANSPARENT
@@ -65,7 +72,7 @@ class TakeoverActivity : ComponentActivity() {
         }
         setContent { PauseletTheme(isDark = true) { Content() } }
         lifecycleScope.launch {
-            model.surfaces.collect { if (it.takeover == null) finishAndRemoveTask() }
+            model.surfaces.collect { if (it.takeover == null) close() }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -76,6 +83,17 @@ class TakeoverActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun close() {
+        disappear()
+        finishAndRemoveTask()
+    }
+
+    private fun disappear() {
+        if (!isShown) return
+        isShown = false
+        model.screenDisappeared(AppModel.Screen.TAKEOVER)
     }
 
     @Composable
@@ -117,7 +135,8 @@ class TakeoverActivity : ComponentActivity() {
         super.onStart()
         isLeavingByHand = false
         wasAwake = false
-        if (model.surfaces.value.takeover != null) {
+        if (!isFinishing && model.surfaces.value.takeover != null) {
+            isShown = true
             model.screenAppeared(AppModel.Screen.TAKEOVER)
         }
     }
@@ -128,11 +147,11 @@ class TakeoverActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) {
+        if (isShown && !isChangingConfigurations) {
             // The power button counts as leaving by hand as well.
             model.takeoverLeft(byPerson = isLeavingByHand || (wasAwake && !isAwake))
         }
-        model.screenDisappeared(AppModel.Screen.TAKEOVER)
+        disappear()
         super.onStop()
     }
 
