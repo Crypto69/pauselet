@@ -278,6 +278,32 @@ final class NotificationPlanTests: XCTestCase {
         XCTAssertEqual(sound(of: important, in: plan), false)
     }
 
+    /// None means none on every notification a reminder can produce: planned,
+    /// posted with the app open, and standing in for an alarm that is not
+    /// allowed. It is part of the identifier, so one already pending with a
+    /// sound is replaced.
+    @MainActor
+    func testAReminderSetToNoneMakesNoSound() {
+        let now = date(2026, 3, 10, 9, 0)
+        for priority in [Priority.important, .critical] {
+            var silent = reminder(priority: priority, createdAt: now)
+            func plan() -> NotificationPlan {
+                NotificationPlan.build(
+                    reminders: [silent], settings: Settings(), now: now,
+                    alarmsCarrying: [], calendar: calendar
+                )
+            }
+            let sounding = plan()
+            XCTAssertEqual(sound(of: silent, in: sounding), true)
+            silent.isSilent = true
+            XCTAssertEqual(sound(of: silent, in: plan()), false)
+            XCTAssertNotEqual(plan().items.first?.identifier, sounding.items.first?.identifier)
+            XCTAssertFalse(
+                NotificationScheduler().liveItem(for: silent, settings: Settings()).playsSound
+            )
+        }
+    }
+
     private func sound(of reminder: Reminder, in plan: NotificationPlan) -> Bool? {
         plan.items.first { $0.reminderID == reminder.id }?.playsSound
     }

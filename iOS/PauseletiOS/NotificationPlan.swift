@@ -141,7 +141,7 @@ struct NotificationPlan: Equatable {
             }
             guard let reminder = byID[entry.reminderID] else { return nil }
             let soundName = Sounds.bundledName(for: reminder.soundName)
-            let playsSound = settings.playsSound(for: reminder.priority)
+            let playsSound = settings.playsSound(for: reminder)
             let interruption = interruption(for: reminder.priority)
             let isWallClockSlot = reminder.schedule.isWallClock
                 && entry.fire.fireDate == entry.fire.stampDate

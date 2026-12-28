@@ -12,11 +12,15 @@ import ActivityKit
 ///
 /// One alarm per critical reminder, keyed by the reminder's own UUID so an
 /// alarm event maps straight back to its reminder.
+///
+/// Not final: the tests replace the calls that reach the system.
 @MainActor
-final class CriticalAlarmController {
+class CriticalAlarmController {
 
     weak var model: AppModel?
-    private let engine: ReminderEngine
+    /// Read through the model, which replaces its engine once the phone is
+    /// unlocked if the app was launched before that.
+    private var engine: ReminderEngine? { model?.engine }
 
     /// What each scheduled alarm was scheduled *as*, persisted so a fire that
     /// happened while the app was dead can be reconciled at next launch.
@@ -49,17 +53,22 @@ final class CriticalAlarmController {
     /// Alarm IDs seen in the last update, to detect disappearances.
     private var lastKnownAlarmIDs: Set<UUID> = []
 
-    init(engine: ReminderEngine) {
-        self.engine = engine
-        if let data = UserDefaults.standard.data(forKey: Self.registryKey),
-           let decoded = try? JSONDecoder().decode([UUID: RegistryEntry].self, from: data) {
-            registry = decoded
-        } else {
-            registry = [:]
-        }
+    init() {
+        registry = Self.storedRegistry() ?? [:]
         #if canImport(AlarmKit)
         isAuthorized = AlarmManager.shared.authorizationState == .authorized
         #endif
+    }
+
+    private static func storedRegistry() -> [UUID: RegistryEntry]? {
+        guard let data = UserDefaults.standard.data(forKey: registryKey) else { return nil }
+        return try? JSONDecoder().decode([UUID: RegistryEntry].self, from: data)
+    }
+
+    /// Reads the registry again after a launch before the first unlock, when
+    /// it was as unreadable as the reminders.
+    func reloadRegistry() {
+        if let stored = Self.storedRegistry() { registry = stored }
     }
 
     private func persistRegistry() {
@@ -99,7 +108,7 @@ final class CriticalAlarmController {
     @discardableResult
     private func recordFireIfDue(_ reminderID: UUID, now: Date = Date()) -> Bool {
         guard let fire = expectedFire(for: reminderID, at: now) else { return false }
-        engine.recordExternalFire(
+        engine?.recordExternalFire(
             id: reminderID, at: fire.stampDate, deliveredAt: fire.fireDate
         )
         return true
@@ -251,7 +260,7 @@ final class CriticalAlarmController {
                 reminderID: id, stampDate: fire.stampDate, deliveredAt: fire.fireDate
             )
         }
-        engine.recordExternalFires(fires)
+        engine?.recordExternalFires(fires)
         #endif
     }
 
