@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 
 /** What the phone currently lets Pauselet do, and where each is changed. */
 data class Permissions(
@@ -46,7 +47,7 @@ data class Permissions(
                 PackageManager.PERMISSION_GRANTED && !memory(context).getBoolean(KEY_ASKED, false)
 
         fun rememberAsked(context: Context) =
-            memory(context).edit().putBoolean(KEY_ASKED, true).apply()
+            memory(context).edit { putBoolean(KEY_ASKED, true) }
 
         private fun memory(context: Context) =
             context.getSharedPreferences("permissions", Context.MODE_PRIVATE)

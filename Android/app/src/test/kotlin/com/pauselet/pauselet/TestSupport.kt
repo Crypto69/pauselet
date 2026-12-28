@@ -75,6 +75,7 @@ class RecordingPlatform : Platform {
     var bootDeliveries = listOf<ReminderEngine.ExternalFire>()
 
     override var shownWarnings: Map<UUID, Instant> = emptyMap()
+    override var isDisplayOn = true
 
     override fun post(note: Note) {
         shade[note.tag] = note

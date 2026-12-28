@@ -102,6 +102,15 @@ class AppModelTests {
         assertEquals(emptySet(), ringing)
     }
 
+    /** Android can leave the app open for a moment after the display goes dark. */
+    @Test
+    fun `behind a dark display it rings, even with the app still open`() = appTest(tilt) {
+        openApp()
+        platform.isDisplayOn = false
+        advance(hours(1))
+        assertEquals(setOf(tilt.id), ringing)
+    }
+
     @Test
     fun `the master switch quietens the app but not the alarm`() =
         appTest(tilt, settings = Settings(soundEnabled = false)) {

@@ -1,8 +1,8 @@
 # Releasing Pauselet
 
-One tag releases all three platforms. Pushing `v1.0.0` builds, tests and
+One tag releases every platform. Pushing `v1.0.0` builds, tests and
 publishes a Mac app, a Windows app and an iOS archive as a single GitHub
-Release, so a change to the shared core cannot reach Mac users while quietly
+Release, and builds the bundle for Google Play, so a change to the shared core cannot reach Mac users while quietly
 missing everyone else.
 
 ## Cutting a release
@@ -27,7 +27,7 @@ missing everyone else.
 The tag is authoritative: if `VERSION` disagrees, the tag wins and the run logs
 a warning. The version reaches each platform from `scripts/version.sh` —
 `build_app.sh`'s Info.plist on macOS, `MARKETING_VERSION` on iOS, `-p:Version=`
-on Windows.
+on Windows, and `Android/app/build.gradle.kts` runs the script itself.
 
 ## What a release contains
 
@@ -75,8 +75,8 @@ wrong checksum and an ad-hoc signed impostor are refused. `REAL_FEED=1` adds a
 copy stamped 1.0.0 reading the real feed, which downloads and checks the newest
 real release.
 
-Each platform runs its own suite before building — `swift test`, `dotnet test`
-and `PauseletTests` on a simulator — and the release job needs all three, so a
+Each platform runs its own suite before building — `swift test`, `dotnet test`,
+`PauseletTests` on a simulator and Gradle's — and the release job needs all four, so a
 red suite anywhere means no release rather than a partial one.
 
 The iOS archive is deliberately not installable: Apple only allows that through
@@ -168,7 +168,7 @@ script takes an API key instead, picked up from the environment.
 Two ways, neither of which publishes anything:
 
 - **Run it without a tag** — the *Release* workflow has a manual trigger. It
-  builds and checks all three platforms and skips the publishing step.
+  builds and checks every platform and skips the publishing step.
 - **Use a throwaway tag** for a full rehearsal including the release itself:
 
   ```sh
@@ -194,6 +194,40 @@ Download each asset and check it on the real thing:
   framework-dependent with the runtime installed machine-wide. `Windows/TESTING.md`
   has the notification matrix.
 - **iOS** — the archive should open in Xcode's Organizer.
+- **Android** — `Android/TESTING.md`, on a real phone.
+
+## Google Play
+
+The bundle is not attached to the GitHub Release: Google Play is the only place
+an ordinary phone installs it from. Each run keeps it as the workflow artifact
+`android`, as `Pauselet-<v>-android.aab`. Download it from the run and upload it
+in the Play Console. The version code is the commit count, so every upload's is
+higher than the last.
+
+**Signing, once.** Google holds the key that signs what users install (Play App
+Signing). What you make is the *upload* key, which proves the bundle came from
+you:
+
+```sh
+keytool -genkeypair -v -keystore upload.keystore -alias pauselet \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -i upload.keystore | gh secret set ANDROID_KEYSTORE
+gh secret set ANDROID_KEYSTORE_PASSWORD   # these three ask for the value
+gh secret set ANDROID_KEY_ALIAS
+gh secret set ANDROID_KEY_PASSWORD
+```
+
+It is all four or none. With none, the run warns and builds an unsigned bundle,
+which Play refuses. Keep the keystore and its password somewhere safe outside
+the repository; Google can replace a lost upload key, but it takes days.
+
+To sign one by hand, set `PAUSELET_KEYSTORE` (a path),
+`PAUSELET_KEYSTORE_PASSWORD`, `PAUSELET_KEY_ALIAS` and `PAUSELET_KEY_PASSWORD`,
+then run `./gradlew :app:bundleRelease` in `Android/`.
+
+**Before the first upload:** the real-phone checks in
+[Android/TESTING.md](../Android/TESTING.md), and the listing and declarations in
+[play-store-listing.md](play-store-listing.md).
 
 ## Adding TestFlight later
 

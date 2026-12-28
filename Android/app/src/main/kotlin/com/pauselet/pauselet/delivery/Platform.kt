@@ -12,6 +12,9 @@ data class ShownNote(val tag: String, val kind: Note.Kind, val reminderId: UUID?
  * delivery rule can be tested on a desktop JVM with a recording stand-in.
  */
 interface Platform {
+    /** Whether the display is on, so that something in the app could be seen. */
+    val isDisplayOn: Boolean
+
     fun post(note: Note)
     fun cancel(tag: String)
     fun shown(): List<ShownNote>

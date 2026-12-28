@@ -1,7 +1,6 @@
 package com.pauselet.pauselet.ui
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +36,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.pauselet.core.AboutContent
 import com.pauselet.pauselet.BuildConfig
 import com.pauselet.pauselet.R
@@ -48,7 +48,7 @@ fun AboutScreen() {
     val context = LocalContext.current
     fun open(url: String, action: String = Intent.ACTION_VIEW) {
         // A phone without a browser or a mail app simply does nothing.
-        val _ = runCatching { context.startActivity(Intent(action, Uri.parse(url))) }
+        val _ = runCatching { context.startActivity(Intent(action, url.toUri())) }
     }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val body = MaterialTheme.typography.bodyMedium

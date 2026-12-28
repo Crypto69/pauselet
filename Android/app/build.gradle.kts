@@ -116,6 +116,10 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material3.navigation.suite)
     implementation(libs.play.review)
+    constraints {
+        // Play's libraries ask for one so old that permission requests fail.
+        implementation(libs.androidx.fragment)
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)

@@ -155,6 +155,7 @@ fun EditorScreen(model: AppModel, reminderId: UUID?, onClose: () -> Unit) {
                 WarningSection(draft, model::previewSound) { draft = it }
             }
             Section(
+                title = null,
                 footer = "Preview shows the reminder without touching its schedule or history.",
             ) {
                 ActionRow(
@@ -181,6 +182,7 @@ private typealias Edit = (EditorDraft) -> Unit
 
 @Composable
 private fun BasicsSection(draft: EditorDraft, edit: Edit) = Section(
+    title = null,
     footer = "Lists the exercises to work through. Exercise reminders are always Critical."
         .takeIf { draft.type == ReminderType.EXERCISE },
 ) {

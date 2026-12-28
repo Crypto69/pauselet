@@ -91,6 +91,10 @@ class AppModel(
     private val visibleScreens = mutableSetOf<Screen>()
     val isVisible: Boolean get() = visibleScreens.isNotEmpty()
 
+    /** Android may keep a screen open for a while after the display went dark. */
+    private fun canBeSeen(screen: Screen? = null): Boolean =
+        platform.isDisplayOn && if (screen == null) isVisible else screen in visibleScreens
+
     private val takeover: TakeoverSession? get() = _surfaces.value.takeover
     private val ringing: Set<UUID> get() = _surfaces.value.ringing
 
@@ -246,7 +250,7 @@ class AppModel(
             Priority.SUBTLE ->
                 // The card lives on the main screen. With only a takeover up,
                 // it would come and go unseen underneath.
-                if (Screen.MAIN in visibleScreens && takeover == null) {
+                if (canBeSeen(Screen.MAIN) && takeover == null) {
                     showSubtle(reminder, isPreview = false)
                 } else {
                     platform.post(Note.reminder(reminder, settings))
@@ -257,7 +261,7 @@ class AppModel(
                 platform.post(Note.reminder(reminder, settings))
             Priority.CRITICAL -> {
                 platform.cancel(Note.warningTag(reminder.id))
-                if (isVisible && !isRingingUnattended) {
+                if (canBeSeen() && !isRingingUnattended) {
                     // It replaces the notification of an earlier, unanswered fire.
                     stopRinging(reminder.id)
                     platform.cancel(Note.reminderTag(reminder.id))

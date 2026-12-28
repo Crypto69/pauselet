@@ -33,32 +33,38 @@ risk.
 > only mechanism available there. Windows still posts a toast for Important
 > and should move to a sticky in-app card to match the Mac when next touched.
 
+**Update, 2026-12-28: Android has joined.** It is a Kotlin port of the shared
+core with a Compose app over it (`Android/`), built against the iPhone app
+feature by feature. It was checked on emulators for Android 8, 14, 16 and 17;
+**no real phone has run it yet**. `Android/README.md` lists where it differs from
+the iPhone on purpose, and `Android/TESTING.md` what still needs a phone.
+
 ## The short version
 
-| | macOS | iOS | Windows |
-|---|---|---|---|
-| Exercise reminders (model + JSON) | ✅ | ✅ | ✅ |
-| Exercise editing — all six fields | ✅ | ✅ *(shares `ExerciseRowEditor`)* | ✅ |
-| Exercise takeover — Start/Cancel per row, Start All in sequence | ✅ | ✅ | ✅ *unseen* |
-| Rest between exercises + reordering in the editor | ✅ | ✅ | ✅ *unseen* |
-| **Text importer (parsing engine)** | ✅ | ✅ *shared core* | ✅ *ported* |
-| **Import UI** | ✅ | ✅ | ✅ |
-| **AI import (OpenAI + key storage)** | ✅ | ✅ | ✅ *DPAPI* |
-| **Guided voice coach** | ✅ | ✅ | ✅ *unseen* |
-| History — event log | ✅ | ✅ | ✅ |
-| History — adherence + range picker | ✅ | ✅ | ✅ |
-| Shared `EditorCatalog` | ✅ | ✅ | ✅ |
-| Tier colours on the fired surfaces + red edge glow on the takeover | ✅ | ✅ | ✅ *unseen* |
-| Repeating on a set timetable ("Start at a set time") | ✅ | ✅ | ✅ *editor unseen* |
-| Warning before a Critical takeover — quiet, or with a chosen sound | ✅ | ✅ *notification* | ✅ *editor unseen* |
-| Native time control in the editor and quiet hours | ✅ *`DatePicker`* | ✅ *`DatePicker`* | ➖ *text boxes, no stepper* |
-| Sound "None" — a reminder silent even with sounds on | ✅ | ✅ *in-app; the Lock Screen alarm gets a silent file, unverified on a device* | ✅ *editor unseen* |
-| Countdown finishes the takeover by itself | ✅ | ✅ | ✅ *VM-checked 2026-11-12* |
-| Takeover held until the timer ends (snooze-only / locked, Esc held to leave) | ✅ | ✅ *in-app only, by design; the handed-off notification drops its Done button* | ✅ *VM-checked 2026-11-12* |
-| History "when" column static, refreshed by the minute | ✅ | ✅ | ➖ *already static* |
-| "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* |
-| The store's rating request after a finished takeover (store builds only; `RatingPrompt` in the core) | ✅ *App Store build; sheet seen on macOS 26 from a development build* | ✅ *seen in the simulator* | ✅ *Store build; VM-checked 2026-12-07 as far as Microsoft's sign-in window, the rating dialog itself unseen* |
-| Music / Spotify | ✅ | ➖ *by design* | ➖ *deferred to v2* |
+| | macOS | iOS | Windows | Android |
+|---|---|---|---|---|
+| Exercise reminders (model + JSON) | ✅ | ✅ | ✅ | ✅ *ported core, golden files* |
+| Exercise editing — all six fields | ✅ | ✅ *(shares `ExerciseRowEditor`)* | ✅ | ✅ |
+| Exercise takeover — Start/Cancel per row, Start All in sequence | ✅ | ✅ | ✅ *unseen* | ✅ |
+| Rest between exercises + reordering in the editor | ✅ | ✅ | ✅ *unseen* | ✅ *arrows, no dragging* |
+| **Text importer (parsing engine)** | ✅ | ✅ *shared core* | ✅ *ported* | ✅ *ported; suites also run on a device* |
+| **Import UI** | ✅ | ✅ | ✅ | ✅ |
+| **AI import (OpenAI + key storage)** | ✅ | ✅ | ✅ *DPAPI* | ✅ *Android Keystore* |
+| **Guided voice coach** | ✅ | ✅ | ✅ *unseen* | ✅ *spoken cues unheard on a real phone* |
+| History — event log | ✅ | ✅ | ✅ | ✅ *complete: every fire runs in the app* |
+| History — adherence + range picker | ✅ | ✅ | ✅ | ✅ |
+| Shared `EditorCatalog` | ✅ | ✅ | ✅ | ✅ *ported* |
+| Tier colours on the fired surfaces + red edge glow on the takeover | ✅ | ✅ | ✅ *unseen* | ✅ |
+| Repeating on a set timetable ("Start at a set time") | ✅ | ✅ | ✅ *editor unseen* | ✅ |
+| Warning before a Critical takeover — quiet, or with a chosen sound | ✅ | ✅ *notification* | ✅ *editor unseen* | ✅ *notification* |
+| Native time control in the editor and quiet hours | ✅ *`DatePicker`* | ✅ *`DatePicker`* | ➖ *text boxes, no stepper* | ✅ *Material time picker* |
+| Sound "None" — a reminder silent even with sounds on | ✅ | ✅ *in-app; the Lock Screen alarm gets a silent file, unverified on a device* | ✅ *editor unseen* | ✅ *no sound, no vibration* |
+| Countdown finishes the takeover by itself | ✅ | ✅ | ✅ *VM-checked 2026-11-12* | ✅ |
+| Takeover held until the timer ends (snooze-only / locked, Esc held to leave) | ✅ | ✅ *in-app only, by design; the handed-off notification drops its Done button* | ✅ *VM-checked 2026-11-12* | ✅ *leaving keeps it as a notification without Done* |
+| History "when" column static, refreshed by the minute | ✅ | ✅ | ➖ *already static* | ✅ |
+| "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* | ➖ *Google Play updates it* |
+| The store's rating request after a finished takeover (store builds only; `RatingPrompt` in the core) | ✅ *App Store build; sheet seen on macOS 26 from a development build* | ✅ *seen in the simulator* | ✅ *Store build; VM-checked 2026-12-07 as far as Microsoft's sign-in window, the rating dialog itself unseen* | ✅ *Play build; sheet unseen, needs a Play install* |
+| Music / Spotify | ✅ | ➖ *by design* | ➖ *deferred to v2* | ➖ *by design* |
 
 ✅ done ⚠️ partial ❌ missing ➖ deliberately out of scope · *unseen* = built and compiling, never run
 

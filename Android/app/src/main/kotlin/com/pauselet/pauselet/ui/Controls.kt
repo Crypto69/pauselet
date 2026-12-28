@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -75,7 +76,6 @@ import com.pauselet.pauselet.R
 import java.time.Instant
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 /** Lines of settings are easier to read when they do not span a whole tablet. */
@@ -99,7 +99,7 @@ fun rememberNow(everyMillis: Long = 1_000): Instant {
 /** A titled group of rows. */
 @Composable
 fun Section(
-    title: String? = null,
+    title: String?,
     modifier: Modifier = Modifier,
     footer: String? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -351,7 +351,7 @@ fun <T> SegmentedRow(
 fun timeText(time: TimeOfDay): String {
     val pattern = if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm a"
     return LocalTime.of(time.hour, time.minute)
-        .format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+        .format(DateTimeFormatter.ofPattern(pattern, LocalConfiguration.current.locales[0]))
 }
 
 /** A time of day, set with the phone's usual clock face. */

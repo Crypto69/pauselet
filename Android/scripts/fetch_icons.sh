@@ -18,19 +18,20 @@ LINE="motion_photos_on notifications notifications_unread notifications_off warn
   music_note eco pets home desktop_windows keyboard clean_hands auto_awesome
   bar_chart settings info add edit delete help play_circle pause_circle
   content_paste document_scanner volume_up volume_off check check_circle error
-  cancel lock public smart_display photo_camera account_box bedtime_off
-  more_vert drag_handle keyboard_arrow_up keyboard_arrow_down content_copy
-  close arrow_back remove snooze verified event_available expand_more radio_button_unchecked"
+  cancel public smart_display photo_camera account_box bedtime_off
+  keyboard_arrow_up keyboard_arrow_down content_copy close remove"
 # Filled, for the SF names that end in .fill and for selected tabs.
 FILL="notifications_unread warning water_drop medical_services medication favorite
   pulmonology psychology bedtime light_mode menu_book call local_cafe restaurant
   check_circle add_circle settings info bar_chart lock pause_circle verified cancel"
 
+# The tint is the app's to choose. Some files also carry an autoMirrored line
+# after the tag has closed, where it is only stray text.
 fetch() { # symbol, remote suffix, local suffix
   file="ic_$1$3.xml"
   [ -s "$file" ] && return 0
   curl -fsS "$BASE/$1/materialsymbolsoutlined/$1$2_24px.xml" |
-    sed -e 's/ *android:tint="[^"]*"//' > "$file"
+    sed -e 's/ *android:tint="[^"]*"//' -e '/^ *android:autoMirrored="true">$/d' > "$file"
 }
 for name in $LINE; do fetch "$name" "" ""; done
 for name in $FILL; do fetch "$name" "_fill1" "_fill"; done

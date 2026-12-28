@@ -1,6 +1,8 @@
 package com.pauselet.pauselet.delivery
 
 import android.content.Context
+import android.os.PowerManager
+import androidx.core.content.edit
 import com.pauselet.core.ReminderEngine
 import java.time.Instant
 import java.util.UUID
@@ -12,6 +14,9 @@ class AndroidPlatform(private val context: Context) : Platform {
     private val sounds = SoundPlayer(context)
     private val bootStore = BootStore(context)
     private val memory = context.getSharedPreferences("delivery", Context.MODE_PRIVATE)
+
+    override val isDisplayOn: Boolean
+        get() = context.getSystemService(PowerManager::class.java).isInteractive
 
     override fun post(note: Note) = notifier.post(note)
 
@@ -45,7 +50,7 @@ class AndroidPlatform(private val context: Context) : Platform {
             val cutoff = Instant.now().minusSeconds(24 * 60 * 60)
             val entries = value.filterValues { it > cutoff }
                 .mapTo(mutableSetOf()) { (id, at) -> "$id|${at.epochSecond}" }
-            memory.edit().putStringSet(KEY_WARNINGS, entries).apply()
+            memory.edit { putStringSet(KEY_WARNINGS, entries) }
         }
 
     private companion object {

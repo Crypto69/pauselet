@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import com.pauselet.core.SecretStoreException
 import com.pauselet.core.SecretStoring
 import java.security.KeyStore
@@ -41,15 +42,16 @@ class KeystoreSecretStore(context: Context) : SecretStoring {
 
     override fun write(value: String?, account: String) {
         if (value.isNullOrEmpty()) {
-            preferences.edit().remove(account).apply()
+            preferences.edit { remove(account) }
             return
         }
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val bytes = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-            preferences.edit().putString(account, Base64.encodeToString(bytes, Base64.NO_WRAP))
-                .apply()
+            preferences.edit {
+                putString(account, Base64.encodeToString(bytes, Base64.NO_WRAP))
+            }
         } catch (error: Exception) {
             throw SecretStoreException("The key could not be stored on this phone.", error)
         }

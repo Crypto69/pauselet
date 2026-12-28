@@ -1,5 +1,6 @@
 package com.pauselet.pauselet
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -142,6 +143,8 @@ class TakeoverActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    // Public in Activity; only the library in between marks it as its own.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isRinging = model.surfaces.value.let { it.takeover?.reminder?.id in it.ringing }
         if (event.action == KeyEvent.ACTION_DOWN && isRinging) {
