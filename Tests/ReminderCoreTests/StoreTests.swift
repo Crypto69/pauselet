@@ -210,20 +210,27 @@ final class StoreTests: XCTestCase {
     }
 
     /// The starter set is saved next, and must not be saved over the user's
-    /// file: it is moved aside instead.
+    /// file: it is moved aside instead. On iOS the file is only waiting for
+    /// the first unlock, so there it stays, and nothing is saved.
     @MainActor
-    func testAFileThatCannotBeReadIsMovedAsideRatherThanOverwritten() throws {
+    func testAFileThatCannotBeReadIsNeverOverwritten() throws {
         let store = makeStore()
         let bytes = try saveMine(to: store)
         try setReadable(false, store.fileURL)
 
         ReminderEngine(store: store).persist()
 
+        #if os(iOS)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.corruptBackupURL.path))
+        try setReadable(true, store.fileURL)
+        XCTAssertEqual(try Data(contentsOf: store.fileURL), bytes)
+        #else
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.corruptBackupURL.path))
         guard FileManager.default.fileExists(atPath: store.corruptBackupURL.path) else { return }
         try setReadable(true, store.corruptBackupURL)
         XCTAssertEqual(try Data(contentsOf: store.corruptBackupURL), bytes)
         XCTAssertFalse(try store.load().reminders.contains { $0.title == "Mine" })
+        #endif
     }
 
     /// Readable again by the time something is saved: the file stays, and the
