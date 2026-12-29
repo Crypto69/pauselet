@@ -6,6 +6,13 @@ on:
     # release.yml owns v* tags and runs these same suites itself.
     tags-ignore: ["v*"]
   pull_request:
+  # By hand, to chase a failure that only shows up now and then.
+  workflow_dispatch:
+    inputs:
+      ios_runs:
+        description: "Run the iOS tests this many times, stopping at the first failure"
+        type: number
+        default: 15
 
 jobs:
   test:
@@ -56,9 +63,32 @@ jobs:
           echo "SIMULATOR_NAME=$device" >> "$GITHUB_ENV"
 
       - name: Build and test on the iOS simulator
+        env:
+          RUNS: ${{ inputs.ios_runs || 1 }}
         run: |
-          xcodebuild -project Pauselet.xcodeproj -scheme Pauselet \
-            -destination "platform=iOS Simulator,name=$SIMULATOR_NAME" \
-            -only-testing:PauseletTests \
-            CODE_SIGNING_ALLOWED=NO test
+          for run in $(seq "$RUNS"); do
+            echo "Run $run of $RUNS"
+            xcodebuild -project Pauselet.xcodeproj -scheme Pauselet \
+              -destination "platform=iOS Simulator,name=$SIMULATOR_NAME" \
+              -only-testing:PauseletTests \
+              -resultBundlePath "$RUNNER_TEMP/ios-results/run-$run.xcresult" \
+              CODE_SIGNING_ALLOWED=NO test
+          done
         working-directory: iOS
+
+      # A crash in the app names its cause only in the crash report, and that
+      # goes with the runner.
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          sleep 10 # The system writes them a little after the crash.
+          mkdir -p "$RUNNER_TEMP/ios-results"
+          find ~/Library/Logs/DiagnosticReports -name 'Pauselet*' \
+            -exec cp {} "$RUNNER_TEMP/ios-results/" \;
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ios-results
+          path: ${{ runner.temp }}/ios-results
+          if-no-files-found: ignore
