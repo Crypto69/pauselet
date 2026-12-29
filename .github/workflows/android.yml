@@ -1,0 +1,53 @@
+name: Android
+
+# Protects the Kotlin port the way the Windows job protects the C# one: the
+# core tests are the executable specification, shared with the Swift original.
+# Lint and the minified release build catch what a debug build cannot.
+#
+# The tests that need a device are run by hand; see Android/TESTING.md.
+
+on:
+  push:
+    branches: [main, android-port]
+    paths:
+      - "Android/**"
+      - "VERSION"
+      - "scripts/version.sh"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "Android/**"
+      - "VERSION"
+      - "scripts/version.sh"
+      - ".github/workflows/android.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "21"
+          cache: gradle
+
+      # The Android SDK is on the image; Gradle fetches the platform it lacks.
+      - name: Test
+        run: ./gradlew :core:test :app:testDebugUnitTest
+
+      - name: Lint
+        run: ./gradlew :app:lintRelease
+
+      - name: Build the app, its device tests and the minified release
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:bundleRelease
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-reports
+          path: Android/*/build/reports

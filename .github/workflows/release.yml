@@ -6,9 +6,12 @@
 #   - Windows  Pauselet-<v>-windows-x64.zip, self-contained (no .NET to install)
 #   - iOS      Pauselet-<v>-ios-archive.zip, an unsigned .xcarchive
 #
+# Android is built and tested here too, but goes to Google Play by hand, from
+# the run's `android` artifact, and is not attached to the release.
+#
 # Each platform runs its own test suite before it builds, because a tag push
 # matches neither ci.yml's `branches: [main]` nor its `pull_request` trigger —
-# there is no CI run to lean on for a tag. The release job needs all three, so a
+# there is no CI run to lean on for a tag. The release job needs all four, so a
 # red suite anywhere means no release at all rather than a partial one.
 #
 # The version is scripts/version.sh's: the tag without the v.
@@ -313,9 +316,85 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  android:
+    name: Android
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The version code is the commit count; see scripts/version.sh.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "21"
+          cache: gradle
+
+      - name: Test
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease
+
+      # All four or none, for the same reason as on the Mac: Google Play
+      # refuses a bundle that is not signed with the upload key.
+      - name: Are the Android signing secrets present?
+        id: signing
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          present=""; missing=""
+          for v in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -n "${!v}" ]; then present="$present $v"; else missing="$missing $v"; fi
+          done
+          if [ -z "$missing" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$present" ]; then
+            echo "::warning::no Android signing secrets are set: the bundle is unsigned and Google Play will not take it"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Android signing secrets are incomplete (missing:$missing). Set all four or none; see docs/releasing.md."
+            exit 1
+          fi
+
+      - name: Build the signed bundle
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PAUSELET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PAUSELET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PAUSELET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export PAUSELET_KEYSTORE="$RUNNER_TEMP/upload.keystore"
+          echo "$ANDROID_KEYSTORE" | base64 --decode > "$PAUSELET_KEYSTORE"
+          ./gradlew :app:bundleRelease
+          rm -f "$PAUSELET_KEYSTORE"
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q "jar verified"
+
+      - name: Build an unsigned bundle
+        if: steps.signing.outputs.enabled != 'true'
+        run: ./gradlew :app:bundleRelease
+
+      - name: Name it after the version
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/bundle/release/app-release.aab \
+            "dist/Pauselet-${{ needs.version.outputs.app_version }}-android.aab"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Android/dist/*.aab
+          if-no-files-found: error
+
   release:
     name: GitHub Release
-    needs: [version, macos, windows, ios]
+    needs: [version, macos, windows, ios, android]
     # A workflow_dispatch run builds and checks everything, but only a tag
     # publishes.
     if: github.ref_type == 'tag'

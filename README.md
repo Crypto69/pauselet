@@ -21,8 +21,10 @@ exercise text with AI, that text is sent to OpenAI using a key you supply.
 - **iPhone** — not yet installable. Each release carries an unsigned Xcode
   archive so the iOS build is always proven, but Apple only allows an app to be
   installed through TestFlight or the App Store, and neither is set up yet.
+- **Android** — not yet installable. The app is built and tested with every
+  release; it will come from Google Play.
 
-Every release is built, tested and published from one tag, so the three
+Every release is built, tested and published from one tag, so the
 platforms never drift apart — see [docs/releasing.md](docs/releasing.md).
 
 ## The menu bar
@@ -376,8 +378,9 @@ macOS 13 or later. Notifications need to be allowed for the Normal tier to
 post real system notifications; the other tiers are the app's own windows.
 
 This README describes the Mac app. Pauselet also runs on Windows 10 1809 or
-later (`Windows/`) and on iOS 26 (`iOS/`), both built from the same shared
-core; `PARITY.md` tracks what differs between them.
+later (`Windows/`), on iOS 26 (`iOS/`) and on Android 8 or later (`Android/`).
+iOS shares the Mac's core; Windows and Android each have a port of it, held to
+the same tests. `PARITY.md` tracks what differs between them.
 
 ## Building
 
@@ -402,7 +405,8 @@ ditto -c -k --keepParent dist/Pauselet.app dist/Pauselet-1.0.0.zip
 ```
 
 Releases are automated: pushing a `v*` tag builds, tests and publishes all three
-platforms — macOS, Windows and iOS — as one GitHub Release. See
+platforms — macOS, Windows and iOS — as one GitHub Release, and builds the
+bundle for Google Play. See
 [docs/releasing.md](docs/releasing.md).
 
 Two launch flags help when working on the UI: `--open-settings` opens the
@@ -428,14 +432,15 @@ build asking at all.
 | `Sources/ReminderApp` | The macOS app: menu bar, overlays, notifications, settings, speech |
 | `iOS/` | The iOS app, consuming the shared core as a local package |
 | `Windows/` | A C# port of the core and a WPF shell, kept byte-compatible with the Mac's data file |
+| `Android/` | A Kotlin port of the core and a Compose app, with the same data file |
 
 `ReminderCore` deliberately has no network path. Anything that leaves the
 machine lives in `ReminderAI` or `ReminderUpdate`, so the boundary is easy to
 audit.
 
 Reminders, settings and history live in a single JSON file at
-`~/Library/Application Support/Pauselet/data.json`. The Windows port reads and
-writes the same file byte-for-byte, so it can be copied between machines.
+`~/Library/Application Support/Pauselet/data.json`. The Windows and Android ports
+read and write the same file byte-for-byte, so it can be copied between machines.
 
 ## Licence
 

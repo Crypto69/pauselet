@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Pauselet" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+
+    <!-- Dark from the first frame: a white flash is the last thing a takeover
+         in a dark bedroom should do. -->
+    <style name="Theme.Pauselet.Takeover" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/takeover_background</item>
+    </style>
+</resources>

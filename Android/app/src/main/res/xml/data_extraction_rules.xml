@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The reminders and their history move to a new phone. The API key and this
+     install's own bookkeeping do not. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="data.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="data.json" />
+    </device-transfer>
+</data-extraction-rules>
