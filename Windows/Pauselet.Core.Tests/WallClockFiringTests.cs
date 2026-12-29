@@ -384,4 +384,128 @@ public class WallClockFiringTests
         Assert.Equal("Water", engine.NextUp?.Reminder.Title);
         Assert.Equal(Date(2026, 3, 11, 7, 0), engine.NextUp?.Date);
     }
+
+    // MARK: - Done ahead of time
+
+    private static Reminder Daily(bool isEnabled = true) => new()
+    {
+        Title = "Physio",
+        Schedule = new Schedule.DailyAt(17, 0, 1),
+        IsEnabled = isEnabled,
+        CreatedAt = Date(2026, 3, 9, 9, 0),
+    };
+
+    [Fact]
+    public void DoneEarlyWorksEveryDay()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 9, 0));
+        for (var day = 9; day <= 12; day++)
+        {
+            clock.Set(Date(2026, 3, day, 15, 0));
+            engine.Complete(reminder.Id);
+            clock.Set(Date(2026, 3, day, 17, 0, 5));
+            Assert.Empty(engine.Tick());
+        }
+        // A day without it, and it fires as usual.
+        clock.Set(Date(2026, 3, 13, 17, 0, 5));
+        Assert.Single(engine.Tick());
+    }
+
+    /// <summary>A second press for the same slot must not take tomorrow's too.</summary>
+    [Fact]
+    public void DoneEarlyTwiceConsumesOneSlot()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 15, 0));
+        engine.Complete(reminder.Id);
+        clock.AdvanceSeconds(60);
+        engine.Complete(reminder.Id);
+        clock.Set(Date(2026, 3, 9, 17, 0, 5));
+        Assert.Empty(engine.Tick());
+        clock.Set(Date(2026, 3, 10, 17, 0, 5));
+        Assert.Single(engine.Tick());
+    }
+
+    [Fact]
+    public void AnAnswerAfterAnEarlyDoneKeepsTheNextSlot()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 9, 0));
+        engine.Complete(reminder.Id);
+        clock.Set(Date(2026, 3, 10, 17, 0, 5));
+        Assert.Single(engine.Tick());
+        engine.Complete(reminder.Id);
+        clock.Set(Date(2026, 3, 11, 17, 0, 5));
+        Assert.Single(engine.Tick());
+    }
+
+    [Fact]
+    public void DoneEarlyAfterSwitchingOnConsumesTheSlot()
+    {
+        var reminder = Daily(isEnabled: false);
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 9, 0));
+        engine.SetEnabled(true, reminder.Id);
+        clock.Set(Date(2026, 3, 9, 10, 0));
+        engine.Complete(reminder.Id);
+        clock.Set(Date(2026, 3, 9, 17, 0, 5));
+        Assert.Empty(engine.Tick());
+    }
+
+    /// <summary>Clearing yesterday's toast must not undo today's early Done.</summary>
+    [Fact]
+    public void DismissingAnOldToastKeepsAnEarlyDoneAnswered()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 15, 0));
+        engine.Complete(reminder.Id);
+        engine.Dismiss(reminder.Id);
+        clock.Set(Date(2026, 3, 10, 15, 0));
+        engine.Complete(reminder.Id);
+        clock.Set(Date(2026, 3, 10, 17, 0, 5));
+        Assert.Empty(engine.Tick());
+    }
+
+    /// <summary>
+    /// Two days' toasts are waiting and both are answered: the second Done is
+    /// a late answer, not tomorrow's slot done early.
+    /// </summary>
+    [Fact]
+    public void DoneOnTwoOldToastsKeepsTheNextSlot()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 17, 0, 5));
+        Assert.Single(engine.Tick());
+        clock.Set(Date(2026, 3, 10, 17, 0, 5));
+        Assert.Single(engine.Tick());
+
+        clock.AdvanceSeconds(60);
+        engine.Complete(reminder.Id, answersFire: true);
+        engine.Complete(reminder.Id, answersFire: true);
+
+        clock.Set(Date(2026, 3, 11, 17, 0, 5));
+        Assert.Single(engine.Tick());
+    }
+
+    /// <summary>
+    /// An old toast answered after today's slot was done early leaves both
+    /// today's and tomorrow's as they were.
+    /// </summary>
+    [Fact]
+    public void DoneOnAnOldToastAfterAnEarlyDoneKeepsTheNextSlot()
+    {
+        var reminder = Daily();
+        var (engine, clock, _) = MakeEngine([reminder], null, Date(2026, 3, 9, 17, 0, 5));
+        Assert.Single(engine.Tick());
+        engine.Dismiss(reminder.Id);
+
+        clock.Set(Date(2026, 3, 10, 15, 0));
+        engine.Complete(reminder.Id);
+        engine.Complete(reminder.Id, answersFire: true);
+
+        clock.Set(Date(2026, 3, 10, 17, 0, 5));
+        Assert.Empty(engine.Tick());
+        clock.Set(Date(2026, 3, 11, 17, 0, 5));
+        Assert.Single(engine.Tick());
+    }
 }

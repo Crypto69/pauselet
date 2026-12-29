@@ -323,7 +323,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
     /// </summary>
     private void CompleteCritical(Reminder reminder, bool isPreview, bool byPerson)
     {
-        if (!isPreview) Engine?.Complete(reminder.Id);
+        if (!isPreview) Engine?.Complete(reminder.Id, answersFire: true);
         AdvanceCritical(reminder.Id);
         // The person pressed Done on a break or an exercise session, and
         // nothing queued took its place: the one moment a rating may be
@@ -476,6 +476,19 @@ internal sealed class OverlayPresenter : IReminderPresenting
     /// </summary>
     public void SuspendCoach() => _criticalCoach?.SuspendForAbsence();
 
+    /// <summary>
+    /// Restarts every timer behind what is on screen. They stall over a
+    /// hibernation exactly as the tick timer does, and a locked takeover whose
+    /// countdown never moves is one nobody can close. Program.cs calls this
+    /// whenever it restarts its own; see <c>RestartTicking</c>.
+    /// </summary>
+    public void RestartTimers()
+    {
+        _criticalCoach?.RestartTimers();
+        foreach (var window in _criticalWindows) window.RestartTimers();
+        _subtleCard?.RestartTimer();
+    }
+
     // MARK: - Subtle hint
 
     private void ShowSubtle(
@@ -516,7 +529,7 @@ internal sealed class OverlayPresenter : IReminderPresenting
             seconds,
             onComplete: () =>
             {
-                if (!isPreview) Engine?.Complete(reminder.Id);
+                if (!isPreview) Engine?.Complete(reminder.Id, answersFire: true);
                 DismissSubtleAndAdvance();
             },
             onTimedOut: DismissSubtleAndAdvance

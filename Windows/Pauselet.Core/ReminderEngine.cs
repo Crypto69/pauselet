@@ -257,7 +257,11 @@ public sealed class ReminderEngine : ObservableObject
         // Re-anchor so re-enabling does not fire instantly from a stale timestamp.
         if (enabled)
         {
-            updated = updated with { LastFiredAt = Now, SnoozedUntil = null };
+            // That is not a fire, so nothing is waiting for an answer.
+            updated = updated with
+            {
+                LastFiredAt = Now, LastAcknowledgedAt = Now, SnoozedUntil = null,
+            };
         }
         _reminders[index] = updated;
         Persist();
@@ -739,7 +743,13 @@ public sealed class ReminderEngine : ObservableObject
 
     // MARK: - User responses
 
-    public void Complete(Guid id)
+    /// <param name="answersFire">
+    /// Set when the Done came from something a fire put on screen: a toast or
+    /// its card. That answers a fire, however old, so it never consumes a
+    /// slot still to come. Several toasts for one reminder can be waiting in
+    /// the notification centre, each with its own Done.
+    /// </param>
+    public void Complete(Guid id, bool answersFire = false)
     {
         var index = _reminders.FindIndex(r => r.Id == id);
         if (index < 0) return;
@@ -764,11 +774,14 @@ public sealed class ReminderEngine : ObservableObject
                 // keep the fire stamp so the next slot stays on schedule.
                 // Otherwise the user did the task early, so consume the
                 // upcoming slot rather than firing it a few hours after they
-                // said "done".
+                // said "done". Once only: a stamp still ahead of the clock
+                // means that slot is already consumed, and a second "done"
+                // must not take the one after it as well.
+                var alreadyDone = reminder.LastFiredAt > current;
                 var awaitingAck =
                     reminder.LastFiredAt is { } firedAt
                     && (reminder.LastAcknowledgedAt is not { } ackedAt || firedAt > ackedAt);
-                if (!awaitingAck)
+                if (!answersFire && !awaitingAck && !alreadyDone)
                 {
                     if (Scheduler.NextScheduleSlot(reminder, _zone) is { } upcoming
                         && upcoming > current)
@@ -793,13 +806,21 @@ public sealed class ReminderEngine : ObservableObject
 
         _reminders[index] = _reminders[index] with
         {
-            LastAcknowledgedAt = current,
+            LastAcknowledgedAt = AcknowledgedAt(_reminders[index], current),
             SnoozedUntil = null,
         };
         Record(ReminderEvent.Outcome.Completed, _reminders[index], current);
         Persist();
         RefreshNextUp();
     }
+
+    /// <summary>
+    /// A slot done ahead of time is answered as of that slot. Dated earlier,
+    /// its stamp would look like a fire still waiting for its answer when the
+    /// next one is done early too.
+    /// </summary>
+    private static Instant AcknowledgedAt(Reminder reminder, Instant current) =>
+        Instant.Max(current, reminder.LastFiredAt ?? current);
 
     public void Snooze(Guid id, int? minutes = null)
     {
@@ -821,7 +842,10 @@ public sealed class ReminderEngine : ObservableObject
         var index = _reminders.FindIndex(r => r.Id == id);
         if (index < 0) return;
         var current = Now;
-        _reminders[index] = _reminders[index] with { LastAcknowledgedAt = current };
+        _reminders[index] = _reminders[index] with
+        {
+            LastAcknowledgedAt = AcknowledgedAt(_reminders[index], current),
+        };
         Record(ReminderEvent.Outcome.Dismissed, _reminders[index], current);
         Persist();
         RefreshNextUp();
@@ -840,7 +864,7 @@ public sealed class ReminderEngine : ObservableObject
             // resume is measured from it.
             PausedAt = paused ? (_settings.PausedAt ?? Now) : null,
         };
-        if (paused) _presenter?.DismissAll();
+        if (paused) DismissEverything();
         Persist();
         RefreshNextUp();
     }
@@ -853,9 +877,16 @@ public sealed class ReminderEngine : ObservableObject
             PausedAt = _settings.PausedAt ?? Now,
             PausedUntil = Now.Plus(Duration.FromMinutes(minutes)),
         };
-        _presenter?.DismissAll();
+        DismissEverything();
         Persist();
         RefreshNextUp();
+    }
+
+    /// <summary>The warnings go too, so one is due again if its takeover still is.</summary>
+    private void DismissEverything()
+    {
+        _warnedTakeovers.Clear();
+        _presenter?.DismissAll();
     }
 
     public void Resume()

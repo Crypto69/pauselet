@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using NodaTime;
@@ -72,12 +73,26 @@ internal sealed class SettingsWindow : Window
         Content = tabs;
 
         _engine.PropertyChanged += OnEngineChanged;
+        Closing += (_, _) => CommitFieldBeingEdited();
         Closed += (_, _) =>
         {
             _engine.PropertyChanged -= OnEngineChanged;
             _testSpeech?.Dispose();
             _testSpeech = null;
         };
+    }
+
+    /// <summary>
+    /// The number and time fields save when they lose focus, and closing the
+    /// window does not take it from them: a value typed just before would be
+    /// lost.
+    /// </summary>
+    private void CommitFieldBeingEdited()
+    {
+        if (FocusManager.GetFocusedElement(this) is TextBox field)
+        {
+            field.RaiseEvent(new RoutedEventArgs(LostFocusEvent, field));
+        }
     }
 
     private void OnEngineChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

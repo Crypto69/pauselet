@@ -501,6 +501,19 @@ internal sealed class ExerciseCoach : IDisposable
     }
 
     /// <summary>
+    /// Replaces the timers that are running, after a hibernation may have
+    /// stalled them; see <see cref="OverlayPresenter.RestartTimers"/>.
+    /// </summary>
+    public void RestartTimers()
+    {
+        if (_timer is not null) StartTimer();
+        if (_announcementFallback is not null && Session?.PhaseAt(Now) is { } phase)
+        {
+            StartAnnouncementFallback(phase);
+        }
+    }
+
+    /// <summary>
     /// A hold must not "complete" while the PC is asleep or locked: pause, and
     /// let the user resume when they are back in position. The Mac's
     /// pause-on-sleep and iOS's pause-on-backgrounding, in the shape Windows

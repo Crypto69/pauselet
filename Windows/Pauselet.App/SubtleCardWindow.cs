@@ -92,6 +92,17 @@ internal sealed class SubtleCardWindow : Window
         }
     }
 
+    /// <summary>
+    /// A stalled timer would leave the card up, and the cards queued behind it
+    /// waiting; see <see cref="OverlayPresenter.RestartTimers"/>.
+    /// </summary>
+    public void RestartTimer()
+    {
+        if (_closing || _dismissTimer is null) return;
+        _dismissTimer.Stop();
+        _dismissTimer.Start();
+    }
+
     /// <summary>Fades out and closes; safe to call more than once.</summary>
     public void CloseCard()
     {
