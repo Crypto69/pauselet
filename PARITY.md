@@ -40,9 +40,8 @@ feature by feature. It was checked on emulators for Android 8, 14, 16 and 17;
 the iPhone on purpose, and `Android/TESTING.md` what still needs a phone.
 
 **Faults the port turned up.** These were in the shared core on every platform.
-Android has the fix and a test for each. The Swift core and the Windows port
-have the same fixes on `fix/macos-bugs`, `fix/ios-bugs` and `fix/windows-bugs`;
-until those are merged, they still have the fault:
+All four now have the fix and a test for each. Mac, iPhone and Windows builds up
+to and including 1.4.1 still have the fault:
 
 - Done ahead of time on a daily or weekly reminder works only every other day.
 - Done on a notification, card or takeover of something already answered also
