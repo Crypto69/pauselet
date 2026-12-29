@@ -19,9 +19,24 @@ import ReminderAI
 @MainActor
 final class AppModel: NSObject, ObservableObject, ReminderPresenting {
 
-    static let shared = AppModel()
+    static let shared = AppModel(
+        store: try? FileDataStore(),
+        notifications: NotificationScheduler(),
+        alarms: CriticalAlarmController()
+    )
 
-    let engine: ReminderEngine
+    /// Replaced once, if the app was launched before the phone's first unlock
+    /// (see `loadIfReadable`).
+    @Published private(set) var engine: ReminderEngine
+    /// The user's data, or `nil` if the container is somehow unwritable.
+    private let store: FileDataStore?
+    /// Launched before the first unlock after a restart (an alarm's Stop
+    /// button can do that), when iOS keeps the user's data unreadable.
+    /// `engine` is then an empty stand-in that saves nowhere, and nothing is
+    /// scheduled from it: that would cancel every real alarm.
+    private(set) var isWaitingForUnlock: Bool
+    /// The reminder an alarm's Open button named while waiting.
+    private var openWhenUnlocked: UUID?
     let notifications: NotificationScheduler
     let alarms: CriticalAlarmController
     /// The one speech synthesizer in the app, so the coach and the Settings
@@ -95,24 +110,28 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// takeover is answered in the app.
     private var handedOffRequestID: String?
     private var timeChangeObserver: NSObjectProtocol?
+    private var unlockObserver: NSObjectProtocol?
 
     static let backgroundRefreshIdentifier = "com.pauselet.pauselet.refresh"
 
-    override private init() {
-        let store: DataStoring
-        do {
-            store = try FileDataStore()
-        } catch {
-            // Falling back to memory keeps the app usable for the session even
-            // if the container is somehow unwritable.
-            store = InMemoryDataStore(
-                data: AppData(reminders: DefaultReminders.starterSet())
-            )
-        }
-        let engine = ReminderEngine(store: store)
-        self.engine = engine
-        self.notifications = NotificationScheduler(engine: engine)
-        self.alarms = CriticalAlarmController(engine: engine)
+    init(
+        store: FileDataStore?,
+        notifications: NotificationScheduler,
+        alarms: CriticalAlarmController
+    ) {
+        self.store = store
+        // Falling back to memory keeps the app usable for the session even if
+        // the container is somehow unwritable.
+        let loaded = ReminderEngine(store: store ?? InMemoryDataStore(
+            data: AppData(reminders: DefaultReminders.starterSet())
+        ))
+        // Asked after loading, so that a yes means the load can be relied on,
+        // or can be made good by the engine's `reloadIfUnread()`.
+        let isUnreadable = store.map { !Self.isReadable($0.fileURL) } ?? false
+        isWaitingForUnlock = isUnreadable
+        engine = isUnreadable ? ReminderEngine(store: InMemoryDataStore()) : loaded
+        self.notifications = notifications
+        self.alarms = alarms
         self.speech = SpeechCoach()
         self.ai = AIImportController()
         // Every iOS build comes from the App Store (or TestFlight, where the
@@ -142,6 +161,50 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
                 await self.rescheduleEverything()
             }
         }
+        unlockObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isWaitingForUnlock, self.loadIfReadable() else { return }
+                await self.foldInExternalState()
+                await self.rescheduleEverything()
+            }
+        }
+    }
+
+    // MARK: - Launching before the first unlock
+
+    private static func isReadable(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        return (try? Data(contentsOf: url)) != nil
+    }
+
+    /// Loads the user's data if the launch came too early for it. While it
+    /// returns false, nothing the user or the system did can be recorded.
+    /// Called before anything is reconciled or scheduled, which follows.
+    ///
+    /// A new engine rather than the old one's `reloadIfUnread()`: that writes
+    /// off overdue reminders as missed there and then, and here the fires the
+    /// system delivered in the meantime have to be recorded first.
+    @discardableResult
+    func loadIfReadable() -> Bool {
+        guard isWaitingForUnlock, let store else {
+            // A read that failed for some other reason, and works now.
+            if engine.reloadIfUnread() { setNeedsReschedule() }
+            return true
+        }
+        guard Self.isReadable(store.fileURL) else { return false }
+        isWaitingForUnlock = false
+        engine = ReminderEngine(store: store)
+        engine.setPresenter(self)
+        ai.model = AIImportModel.resolve(engine.settings.aiImportModel)
+        alarms.reloadRegistry()
+        if let openWhenUnlocked {
+            self.openWhenUnlocked = nil
+            handleAlarmOpened(reminderID: openWhenUnlocked)
+        }
+        return true
     }
 
     // MARK: - Scene lifecycle
@@ -160,6 +223,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         switch phase {
         case .active:
             isActive = true
+            loadIfReadable()
             activationTask?.cancel()
             activationTask = Task { await self.activate() }
         case .inactive:
@@ -204,6 +268,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// Rescheduling from un-reconciled state would project every reminder
     /// whose notification already fired as overdue and deliver it again.
     private func foldInExternalState() async {
+        guard loadIfReadable() else { return }
         let now = Date()
         let fires = await notifications.deliveredExternalFires()
         engine.recordExternalFires(fires)
@@ -255,6 +320,10 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     }
 
     private func runReschedulePass() async {
+        // The alarms and notifications already set are the user's; without
+        // their reminders to compare against, every one would be cancelled.
+        guard !isWaitingForUnlock else { return }
+        engine.reloadIfUnread()
         let reminders = engine.reminders
         let settings = engine.settings
         let now = Date()
@@ -280,7 +349,13 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
             withTimeInterval: Self.tickInterval, repeats: true
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.engine.tick()
+                guard let self else { return }
+                if self.isWaitingForUnlock {
+                    await self.reconcile()
+                } else {
+                    self.loadIfReadable()
+                    self.engine.tick()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -372,6 +447,14 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     func presentAlarmTakeover(reminderID: UUID) {
         guard let reminder = engine.reminder(withID: reminderID) else { return }
         alarms.stopIfAlerting(reminderID)
+        if let current = takeover, !current.isPreview {
+            if current.reminder.id == reminderID {
+                withdrawHandedOffCopy(of: current)
+            } else {
+                // Not answered yet, so it must not vanish with the screen.
+                handOffUnacknowledgedTakeover()
+            }
+        }
         takeover = TakeoverItem(reminder: reminder, isPreview: false)
     }
 
@@ -393,7 +476,9 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
 
     /// Takes the lock-screen copy down once its takeover has been answered
     /// here, so its buttons cannot act on the reminder a second time.
-    private func withdrawHandedOffCopy() {
+    private func withdrawHandedOffCopy(of item: TakeoverItem) {
+        // The copy may be another reminder's, still waiting for its answer.
+        guard handedOffTakeoverID == item.id else { return }
         if let handedOffRequestID {
             notifications.removeDelivered(identifiers: [handedOffRequestID])
         }
@@ -411,7 +496,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     func acknowledgeTakeover(_ item: TakeoverItem, action: TakeoverAction, byPerson: Bool = true) {
         if !item.isPreview {
             switch action {
-            case .complete: engine.complete(id: item.reminder.id)
+            case .complete: engine.complete(id: item.reminder.id, answersFire: true)
             case .snooze: engine.snooze(id: item.reminder.id)
             }
             alarms.stopIfAlerting(item.reminder.id)
@@ -438,6 +523,33 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         }
     }
 
+    /// Whether `reminder` has been answered since something of it was
+    /// delivered at `deliveredAt`: done or dismissed since then, or snoozed
+    /// and not back yet. Compared in the whole seconds the engine keeps.
+    private func isAnswered(_ reminder: Reminder, since deliveredAt: Date) -> Bool {
+        let now = Date()
+        // A snooze that has run out is what was delivered, or came after it.
+        if let snoozedUntil = reminder.snoozedUntil { return snoozedUntil > now }
+        guard var answeredAt = reminder.lastAcknowledgedAt else { return false }
+        if answeredAt > now {
+            // Done early: stamped with the slot it was for, still to come.
+            // History has when it was really given.
+            guard let given = engine.events.last(where: {
+                $0.reminderID == reminder.id && $0.outcome == .completed
+            }) else { return false }
+            answeredAt = given.date
+        }
+        return answeredAt.timeIntervalSince1970 >= deliveredAt.timeIntervalSince1970.rounded(.down)
+    }
+
+    /// Closes the takeover of `id`, if it is up: it was answered on the Lock
+    /// Screen, and its own Done must not count a second time.
+    private func closeTakeover(answered id: UUID) {
+        guard let takeover, !takeover.isPreview, takeover.reminder.id == id else { return }
+        alarms.stopIfAlerting(id)
+        advanceTakeoverQueue(afterAcknowledging: id)
+    }
+
     /// Closes the takeover and shows the next queued one that is still fresh.
     /// Stale entries are dropped and recorded as missed — acknowledging one
     /// overlay after falling asleep must not hand the user the next, and the
@@ -457,6 +569,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
         }
         engine.recordMissedPresentations(dropped)
 
+        if let takeover { withdrawHandedOffCopy(of: takeover) }
         takeover = nil
         if !takeoverQueue.isEmpty {
             let next = takeoverQueue.removeFirst()
@@ -500,7 +613,7 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// The user tapped the card's checkmark (`completed`) or it timed out.
     func acknowledgeSubtle(completed: Bool) {
         if let card = subtleCard, completed, !card.isPreview {
-            engine.complete(id: card.reminder.id)
+            engine.complete(id: card.reminder.id, answersFire: true)
             setNeedsReschedule()
         }
         dismissSubtleAndAdvance()
@@ -528,58 +641,89 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// macOS `NotificationPresenter` mapping, and returns once the follow-up
     /// schedule is armed (the response may have launched the app in the
     /// background, where nothing runs after the handler returns).
+    ///
+    /// - Parameter firedAt: The stamp of a pre-scheduled notification, `nil`
+    ///   for one posted by the running app, whose fire is already recorded.
     func handleNotificationResponse(
         reminderID: UUID, action: NotificationScheduler.ResponseAction,
-        requestIdentifier: String? = nil
+        requestIdentifier: String, firedAt: Date? = nil, deliveredAt: Date
     ) async {
+        loadIfReadable()
+        if let firedAt {
+            engine.recordExternalFire(id: reminderID, at: firedAt, deliveredAt: deliveredAt)
+        }
         // A background launch: fold in what the system delivered first, or the
         // reschedule below re-delivers every other pending reminder.
         await foldInExternalState()
+        answerNotification(
+            reminderID: reminderID, action: action,
+            requestIdentifier: requestIdentifier, deliveredAt: deliveredAt
+        )
+        await rescheduleEverything()
+    }
 
-        let isHandedOffCopy = requestIdentifier != nil && requestIdentifier == handedOffRequestID
-        if isHandedOffCopy, action == .dismiss, let takeover, !takeover.isPreview,
-           takeover.reminder.id == reminderID {
-            // Clearing the lock-screen copy of a takeover still on screen is
-            // tidying, not answering it: the takeover's own Done must still
-            // count as the acknowledgement, not as an early completion of the
-            // next slot.
-            handedOffRequestID = nil
-            await rescheduleEverything()
-            return
+    private func answerNotification(
+        reminderID: UUID, action: NotificationScheduler.ResponseAction,
+        requestIdentifier: String, deliveredAt: Date
+    ) {
+        guard let reminder = engine.reminder(withID: reminderID) else { return }
+        let onScreen = takeover.flatMap {
+            !$0.isPreview && $0.reminder.id == reminderID ? $0 : nil
         }
-
-        // The lock-screen copy of a takeover held by its timer offers only
-        // the exits the takeover does: a tap on its body (which iOS reports
-        // as the default action, "complete") just brings the app, and the
-        // still-locked takeover, back.
-        if isHandedOffCopy, let takeover, !takeover.isPreview,
-           takeover.reminder.id == reminderID {
-            let permitted: Bool
-            switch action {
-            case .complete: permitted = takeover.permits(.complete)
-            case .snooze: permitted = takeover.permits(.snooze)
-            case .dismiss: permitted = true
-            }
-            if !permitted {
-                handedOffRequestID = nil
-                await rescheduleEverything()
-                return
-            }
-        }
+        let isHandedOffCopy = requestIdentifier == handedOffRequestID
 
         switch action {
-        case .complete: engine.complete(id: reminderID)
-        case .snooze: engine.snooze(id: reminderID)
-        case .dismiss: engine.dismiss(id: reminderID)
+        case .complete, .open:
+            // Several notifications of one reminder can be waiting, and the
+            // answer to one settles them all.
+            guard !isAnswered(reminder, since: deliveredAt) else { return }
+            if let onScreen, !onScreen.permits(.complete) {
+                // Still held by its timer: a tap just brings the app, and the
+                // locked takeover, back. The tap used up the copy, so leaving
+                // again posts another.
+                if isHandedOffCopy {
+                    handedOffRequestID = nil
+                    handedOffTakeoverID = nil
+                }
+                return
+            }
+            if onScreen == nil, reminder.priority == .critical,
+               Scheduler.dismissal(for: reminder) != .anytime {
+                // iOS ended the app, and the takeover's clock went with it.
+                // Nobody can say the timer was seen through, so it comes up
+                // again, as it does after the system alarm's Stop. The Done
+                // button leaves the app in the background, so there it goes
+                // back to the Lock Screen too.
+                presentAlarmTakeover(reminderID: reminderID)
+                if action == .complete { handOffUnacknowledgedTakeover() }
+                return
+            }
+            engine.complete(id: reminderID, answersFire: true)
+            closeTakeover(answered: reminderID)
+
+        case .snooze:
+            if let onScreen, !onScreen.permits(.snooze) { return }
+            engine.snooze(id: reminderID)
+            closeTakeover(answered: reminderID)
+
+        case .dismiss:
+            if onScreen != nil {
+                // Clearing a notification of a takeover still on screen is
+                // tidying, not answering it: the takeover's own Done must
+                // still count as the acknowledgement.
+                if isHandedOffCopy { handedOffRequestID = nil }
+                return
+            }
+            // Likewise clearing an old notification when the reminder has
+            // fired again since: the newer one's Done may be about to follow.
+            // A second's margin, because the engine keeps whole seconds.
+            let hasFiredSince = engine.events.contains {
+                $0.reminderID == reminderID && $0.outcome == .fired
+                    && $0.date > deliveredAt.addingTimeInterval(1)
+            }
+            guard !hasFiredSince, !isAnswered(reminder, since: deliveredAt) else { return }
+            engine.dismiss(id: reminderID)
         }
-        // Acting on the lock-screen copy of an unacknowledged takeover
-        // answers the takeover too.
-        if action != .dismiss, let takeover, !takeover.isPreview,
-           takeover.reminder.id == reminderID {
-            alarms.stopIfAlerting(reminderID)
-            advanceTakeoverQueue(afterAcknowledging: reminderID)
-        }
-        await rescheduleEverything()
     }
 
     // MARK: - Alarm callbacks (from App Intents and alarmUpdates)
@@ -589,13 +733,27 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
     /// Returns once the next occurrence is armed — the intent runs in a
     /// background launch that can be suspended the moment it returns.
     func handleAlarmStopped(reminderID: UUID) async {
-        if let fire = alarms.expectedFire(for: reminderID) {
+        guard loadIfReadable() else {
+            // Before the first unlock there is no reminder to mark done. The
+            // fire is recorded, and the next one armed, once there is: when
+            // the phone is unlocked, or failing that at a refresh.
+            scheduleBackgroundRefresh()
+            return
+        }
+        let fire = alarms.expectedFire(for: reminderID)
+        if let fire {
             engine.recordExternalFire(
                 id: reminderID, at: fire.stampDate, deliveredAt: fire.fireDate
             )
         }
         // A background launch: see `handleNotificationResponse`.
         await foldInExternalState()
+        // Answered in the app while the alarm was still sounding.
+        if let fire, let reminder = engine.reminder(withID: reminderID),
+           isAnswered(reminder, since: fire.fireDate) {
+            await rescheduleEverything()
+            return
+        }
         // A reminder held by its timer cannot be finished from the system
         // alert, whose Stop is not Pauselet's to gate: stopping it brings
         // the takeover up instead — locked, its clock running from now —
@@ -605,13 +763,18 @@ final class AppModel: NSObject, ObservableObject, ReminderPresenting {
             presentAlarmTakeover(reminderID: reminderID)
             handOffUnacknowledgedTakeover()
         } else {
-            engine.complete(id: reminderID)
+            engine.complete(id: reminderID, answersFire: true)
+            closeTakeover(answered: reminderID)
         }
         await rescheduleEverything()
     }
 
     /// The system alarm's "Open" button.
     func handleAlarmOpened(reminderID: UUID) {
+        guard loadIfReadable() else {
+            openWhenUnlocked = reminderID
+            return
+        }
         if let fire = alarms.expectedFire(for: reminderID) {
             engine.recordExternalFire(
                 id: reminderID, at: fire.stampDate, deliveredAt: fire.fireDate

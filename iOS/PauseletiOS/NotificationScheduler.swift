@@ -5,11 +5,12 @@ import ReminderCore
 /// Turns `NotificationPlan`s into real `UNNotificationRequest`s and routes the
 /// buttons the user taps back to the engine — the iOS counterpart of the macOS
 /// `NotificationPresenter`, with pre-scheduling in place of immediate posts.
+///
+/// Not final: the tests replace the calls that reach the system.
 @MainActor
-final class NotificationScheduler: NSObject {
+class NotificationScheduler: NSObject {
 
     weak var model: AppModel?
-    private let engine: ReminderEngine
     private let center = UNUserNotificationCenter.current()
 
     enum ActionID {
@@ -36,7 +37,11 @@ final class NotificationScheduler: NSObject {
     }
 
     enum ResponseAction {
+        /// The Done button, which leaves the app where it is.
         case complete
+        /// A tap on the notification itself. It counts as Done too, but also
+        /// brings the app up.
+        case open
         case snooze
         case dismiss
     }
@@ -54,11 +59,6 @@ final class NotificationScheduler: NSObject {
     /// once its takeover has passed or its reminder is gone.
     private nonisolated static let warningForKey = "warningFor"
     private nonisolated static let takeoverKey = "takeoverAt"
-
-    init(engine: ReminderEngine) {
-        self.engine = engine
-        super.init()
-    }
 
     func configure() {
         center.delegate = self
@@ -298,7 +298,7 @@ final class NotificationScheduler: NSObject {
         center.add(request)
     }
 
-    private func liveItem(
+    func liveItem(
         for reminder: Reminder, settings: ReminderCore.Settings
     ) -> NotificationPlan.Item {
         let now = Date()
@@ -311,7 +311,7 @@ final class NotificationScheduler: NSObject {
             stampDate: now,
             priority: reminder.priority,
             soundName: Sounds.bundledName(for: reminder.soundName),
-            playsSound: settings.playsSound(for: reminder.priority),
+            playsSound: settings.playsSound(for: reminder),
             interruption: NotificationPlan.interruption(for: reminder.priority),
             isWallClockSlot: false
         )
@@ -386,19 +386,12 @@ extension NotificationScheduler: UNUserNotificationCenterDelegate {
             defer { completionHandler() }
             guard let id = Self.reminderID(from: userInfo) else { return }
 
-            // A pre-scheduled delivery the user acted on definitely fired;
-            // make sure the engine knows before recording their response.
-            if identifier.hasPrefix(NotificationPlan.identifierPrefix),
-               let stamp = userInfo[Self.stampKey] as? TimeInterval {
-                self.engine.recordExternalFire(
-                    id: id, at: Date(timeIntervalSince1970: stamp), deliveredAt: deliveredAt
-                )
-            }
-
             let action: ResponseAction
             switch actionIdentifier {
-            case ActionID.complete, UNNotificationDefaultActionIdentifier:
+            case ActionID.complete:
                 action = .complete
+            case UNNotificationDefaultActionIdentifier:
+                action = .open
             case ActionID.snooze:
                 action = .snooze
             case UNNotificationDismissActionIdentifier:
@@ -406,8 +399,14 @@ extension NotificationScheduler: UNUserNotificationCenterDelegate {
             default:
                 return
             }
+            // A pre-scheduled delivery the user acted on definitely fired;
+            // the engine must know before their response is recorded.
+            let isScheduled = identifier.hasPrefix(NotificationPlan.identifierPrefix)
+            let stamp = isScheduled ? userInfo[Self.stampKey] as? TimeInterval : nil
             await self.model?.handleNotificationResponse(
-                reminderID: id, action: action, requestIdentifier: identifier
+                reminderID: id, action: action, requestIdentifier: identifier,
+                firedAt: stamp.map(Date.init(timeIntervalSince1970:)),
+                deliveredAt: deliveredAt
             )
         }
     }
