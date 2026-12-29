@@ -370,7 +370,7 @@ a `TaskCanceledException`, which is mapped to `TimedOut`, with
 `gpt-5.6-luna` default are pinned by a test against the Mac's.
 
 PasswordVault was the other option this section offered; DPAPI won because it
-needs no WinRT interop and the core project stays plain `net8.0`, so its tests
+needs no WinRT interop and the core project stays plain `net10.0`, so its tests
 still run on macOS — which is how the whole suite was verified.
 ### Win-6 — History: adherence and the range picker — ✅ **done**
 

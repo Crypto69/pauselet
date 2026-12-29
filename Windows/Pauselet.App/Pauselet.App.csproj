@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <!-- The 19041 SDK surface is what the tray/toast packages need; the app
          itself still runs down to Windows 10 1809. -->
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Pauselet.App</RootNamespace>
     <AssemblyName>Pauselet</AssemblyName>
@@ -35,7 +35,7 @@
          Framework but is a package on .NET; it speaks straight to the default
          output device and enumerates the same SAPI voices Windows' own speech
          settings install. -->
-    <PackageReference Include="System.Speech" Version="8.0.0" />
+    <PackageReference Include="System.Speech" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

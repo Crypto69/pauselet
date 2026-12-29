@@ -5,7 +5,7 @@
     <LangVersion>12</LangVersion>
     <!-- Lets the WPF shell restore and compile on non-Windows machines (it
          still only *runs* on Windows). The core and its tests are plain
-         net8.0 and run anywhere. -->
+         net10.0 and run anywhere. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
 
     <!-- The release workflow overrides this with -p:Version=<tag>; this is the

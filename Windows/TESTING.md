@@ -29,14 +29,14 @@ the order that retires the most risk first. Tick boxes as you go.
 
 ### 1.2 Toolchain (inside Windows, PowerShell)
 ```powershell
-winget install Microsoft.DotNet.SDK.8
+winget install Microsoft.DotNet.SDK.10
 winget install Git.Git
 # optional but recommended for editing:
 winget install Microsoft.VisualStudioCode
 ```
 Close and reopen the terminal after installing so PATH updates.
 
-- [ ] `dotnet --version` prints an 8.0.x version.
+- [ ] `dotnet --version` prints a 10.0.x version.
 
 ### 1.3 Claude Code (same AI workflow as on the Mac)
 ```powershell
