@@ -118,6 +118,32 @@ final class ExternalFireTests: XCTestCase {
         )
     }
 
+    /// A snoozed daily reminder comes back stamped with its own slot, which
+    /// is on record already; the delivery still uses the snooze up.
+    func testASnoozedSlotDeliveredOutsideTheAppIsRecordedOnce() {
+        var reminder = Reminder(
+            title: "Tablets", schedule: .dailyAt(hour: 17, minute: 0, dayInterval: 1),
+            createdAt: date(2026, 3, 10, 9, 0)
+        )
+        reminder.lastFiredAt = date(2026, 3, 10, 17, 0)
+        reminder.snoozedUntil = date(2026, 3, 10, 17, 10)
+        let (engine, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 10, 17, 11))
+        let slot = date(2026, 3, 10, 17, 0)
+
+        // The first delivery is still in Notification Center.
+        engine.recordExternalFire(id: reminder.id, at: slot)
+        XCTAssertNotNil(engine.reminder(withID: reminder.id)?.snoozedUntil)
+
+        for _ in 1...2 {
+            engine.recordExternalFire(
+                id: reminder.id, at: slot, deliveredAt: date(2026, 3, 10, 17, 10)
+            )
+        }
+        XCTAssertNil(engine.reminder(withID: reminder.id)?.snoozedUntil)
+        XCTAssertEqual(engine.events.map(\.date), [date(2026, 3, 10, 17, 10)])
+        XCTAssertTrue(engine.tick().isEmpty, "Not shown a second time")
+    }
+
     func testUnknownReminderIsANoOp() {
         let (engine, _) = makeEngine(reminders: [], now: date(2026, 3, 10, 10, 0))
         engine.recordExternalFire(id: UUID(), at: date(2026, 3, 10, 9, 0))

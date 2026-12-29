@@ -195,6 +195,64 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(engine.reminders.isEmpty, "Falls back to the starter set")
     }
 
+    // MARK: - A file that cannot be read
+
+    private func setReadable(_ readable: Bool, _ url: URL) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: readable ? 0o600 : 0], ofItemAtPath: url.path
+        )
+    }
+
+    private func saveMine(to store: FileDataStore) throws -> Data {
+        let mine = Reminder(title: "Mine", schedule: .interval(minutes: 20))
+        try store.save(AppData(reminders: [mine]))
+        return try Data(contentsOf: store.fileURL)
+    }
+
+    /// The starter set is saved next, and must not be saved over the user's
+    /// file: it is moved aside instead. On iOS the file is only waiting for
+    /// the first unlock, so there it stays, and nothing is saved.
+    @MainActor
+    func testAFileThatCannotBeReadIsNeverOverwritten() throws {
+        let store = makeStore()
+        let bytes = try saveMine(to: store)
+        try setReadable(false, store.fileURL)
+
+        ReminderEngine(store: store).persist()
+
+        #if os(iOS)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.corruptBackupURL.path))
+        try setReadable(true, store.fileURL)
+        XCTAssertEqual(try Data(contentsOf: store.fileURL), bytes)
+        #else
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.corruptBackupURL.path))
+        guard FileManager.default.fileExists(atPath: store.corruptBackupURL.path) else { return }
+        try setReadable(true, store.corruptBackupURL)
+        XCTAssertEqual(try Data(contentsOf: store.corruptBackupURL), bytes)
+        XCTAssertFalse(try store.load().reminders.contains { $0.title == "Mine" })
+        #endif
+    }
+
+    /// Readable again by the time something is saved: the file stays, and the
+    /// next tick brings the user's reminders back.
+    @MainActor
+    func testAFileThatIsReadableAgainComesBack() throws {
+        let store = makeStore()
+        let bytes = try saveMine(to: store)
+        try setReadable(false, store.fileURL)
+        let engine = ReminderEngine(store: store)
+        XCTAssertFalse(engine.reminders.contains { $0.title == "Mine" })
+
+        try setReadable(true, store.fileURL)
+        engine.persist()
+        XCTAssertEqual(try Data(contentsOf: store.fileURL), bytes, "Not overwritten")
+
+        engine.tick()
+        XCTAssertEqual(engine.reminders.map(\.title), ["Mine"])
+        engine.setPaused(true)
+        XCTAssertTrue(try store.load().settings.isPaused, "And saves work again")
+    }
+
     // MARK: - Writes
 
     func testSaveOverwritesPreviousContents() throws {

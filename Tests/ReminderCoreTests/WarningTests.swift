@@ -212,6 +212,34 @@ final class WarningTests: XCTestCase {
         XCTAssertTrue(presenter.warnings.isEmpty)
     }
 
+    /// The pause took the warning down, and the takeover still comes at its
+    /// time, so it is warned about again.
+    func testPausingAndResumingInsideTheWindowWarnsAgain() {
+        let r = critical(
+            .dailyAt(hour: 17, minute: 0, dayInterval: 1), warning: 10,
+            createdAt: date(2026, 3, 9)
+        )
+        let pauses: [(ReminderEngine) -> Void] = [
+            { $0.setPaused(true) }, { $0.pause(forMinutes: 30) },
+        ]
+        for pause in pauses {
+            let clock = MutableDateProvider(now: date(2026, 3, 9, 16, 50, 1))
+            let presenter = RecordingPresenter()
+            let engine = ReminderEngine(
+                store: InMemoryDataStore(data: AppData(reminders: [r])),
+                dateProvider: clock, presenter: presenter, calendar: calendar
+            )
+            engine.tick()
+            XCTAssertEqual(presenter.warnings.count, 1)
+            pause(engine)
+            clock.set(date(2026, 3, 9, 16, 53))
+            engine.resume()
+            engine.tick()
+            engine.tick()
+            XCTAssertEqual(presenter.warnings.count, 2)
+        }
+    }
+
     // MARK: - Text and persistence
 
     func testWarningText() {

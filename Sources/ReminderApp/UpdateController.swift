@@ -271,7 +271,9 @@ final class UpdateController: ObservableObject {
             log.notice("update \(offer.version, privacy: .public) downloaded and verified")
             phase = .ready(app: app)
             reveal(app)
-        } catch is CancellationError {
+        } catch where Task.isCancelled {
+            // By the person, whatever the download threw because of it:
+            // URLSession has an error of its own for this.
             try? fileManager.removeItem(at: directory)
             phase = .available
         } catch {

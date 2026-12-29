@@ -267,6 +267,70 @@ final class WallClockFiringTests: XCTestCase {
         XCTAssertEqual(engine.tick().count, 1)
     }
 
+    private func daily(
+        createdAt: Date, isEnabled: Bool = true
+    ) -> Reminder {
+        Reminder(
+            title: "Physio", schedule: .dailyAt(hour: 17, minute: 0, dayInterval: 1),
+            isEnabled: isEnabled, createdAt: createdAt
+        )
+    }
+
+    /// Done ahead of the slot works day after day, not every other day.
+    func testEarlyCompleteWorksEveryDay() {
+        let reminder = daily(createdAt: date(2026, 3, 9, 9, 0))
+        let (engine, clock, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 9, 9, 0))
+        for day in 9...12 {
+            clock.set(date(2026, 3, day, 15, 0))
+            engine.complete(id: reminder.id)
+            clock.set(date(2026, 3, day, 17, 0, 5))
+            XCTAssertTrue(engine.tick().isEmpty, "Done early on the \(day)th, so silent")
+        }
+        // A day without it, and it fires as usual.
+        clock.set(date(2026, 3, 13, 17, 0, 5))
+        XCTAssertEqual(engine.tick().count, 1)
+    }
+
+    /// A second press before the same slot has nothing left to consume.
+    func testEarlyCompleteTwiceConsumesOneSlot() {
+        let reminder = daily(createdAt: date(2026, 3, 9, 9, 0))
+        let (engine, clock, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 9, 15, 0))
+        engine.complete(id: reminder.id)
+        clock.set(date(2026, 3, 9, 15, 1))
+        engine.complete(id: reminder.id)
+
+        clock.set(date(2026, 3, 9, 17, 0, 5))
+        XCTAssertTrue(engine.tick().isEmpty)
+        clock.set(date(2026, 3, 10, 17, 0, 5))
+        XCTAssertEqual(engine.tick().count, 1, "Tomorrow's slot still fires")
+    }
+
+    /// Clearing an old notification after an early Done must not make the
+    /// next early Done look like an answer.
+    func testDismissAfterAnEarlyCompleteKeepsTheNextEarlyCompleteWorking() {
+        let reminder = daily(createdAt: date(2026, 3, 9, 9, 0))
+        let (engine, clock, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 9, 15, 0))
+        engine.complete(id: reminder.id)
+        clock.set(date(2026, 3, 9, 15, 1))
+        engine.dismiss(id: reminder.id)
+
+        clock.set(date(2026, 3, 10, 15, 0))
+        engine.complete(id: reminder.id)
+        clock.set(date(2026, 3, 10, 17, 0, 5))
+        XCTAssertTrue(engine.tick().isEmpty)
+    }
+
+    /// Switching a reminder on is not a fire waiting for an answer.
+    func testEarlyCompleteAfterSwitchingOnConsumesTheSlot() {
+        let reminder = daily(createdAt: date(2026, 3, 9, 9, 0), isEnabled: false)
+        let (engine, clock, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 9, 9, 0))
+        engine.setEnabled(true, for: reminder.id)
+        clock.set(date(2026, 3, 9, 10, 0))
+        engine.complete(id: reminder.id)
+        clock.set(date(2026, 3, 9, 17, 0, 5))
+        XCTAssertTrue(engine.tick().isEmpty)
+    }
+
     /// Acknowledging a fire that just happened must not eat the next slot.
     func testAcknowledgingAFireDoesNotConsumeTheNextSlot() {
         var reminder = Reminder(
@@ -288,6 +352,24 @@ final class WallClockFiringTests: XCTestCase {
 
         clock.set(date(2026, 3, 11, 17, 0, 4))
         XCTAssertEqual(engine.tick().count, 1, "Tomorrow's slot still fires")
+    }
+
+    /// Done on two old notifications of one reminder: the second answers a
+    /// fire that is already answered, and must not cancel the next one.
+    func testAnsweringTwoFiresLeavesTheNextSlotAlone() {
+        let reminder = daily(createdAt: date(2026, 3, 9, 9, 0))
+        let (engine, clock, _) = makeEngine(reminders: [reminder], now: date(2026, 3, 9, 9, 0))
+        for day in [9, 10] {
+            clock.set(date(2026, 3, day, 17, 0, 5))
+            XCTAssertEqual(engine.tick().count, 1)
+        }
+        clock.set(date(2026, 3, 11, 9, 0))
+        engine.complete(id: reminder.id, answersFire: true)
+        engine.complete(id: reminder.id, answersFire: true)
+        XCTAssertEqual(engine.events.filter { $0.outcome == .completed }.count, 2)
+
+        clock.set(date(2026, 3, 11, 17, 0, 5))
+        XCTAssertEqual(engine.tick().count, 1, "Today's slot still fires")
     }
 
     /// Snoozing a fired daily reminder brings it back at the snooze time, and

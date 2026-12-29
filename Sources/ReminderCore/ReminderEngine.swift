@@ -72,6 +72,9 @@ public final class ReminderEngine: ObservableObject {
     /// shown once rather than on every tick of its window. In memory only: a
     /// relaunch inside the window shows it once more, which is harmless.
     private var warnedTakeovers: [UUID: Date] = [:]
+    /// The data file is there but could not be read, so what is in memory is
+    /// the starter set standing in for it. See `reloadIfUnread()`.
+    private var isStandingIn = false
 
     /// History is capped so the file cannot grow without bound over years of use.
     public static let maxStoredEvents = 2000
@@ -109,10 +112,7 @@ public final class ReminderEngine: ObservableObject {
 
     private func loadFromStore() {
         do {
-            let data = try store.load()
-            reminders = data.reminders
-            settings = data.settings
-            events = data.events
+            try readStore()
             // A first launch loads the starter set from a file that does not
             // exist yet. Write it out straight away, so the reminders' timing
             // anchors survive a restart instead of being reseeded to "now"
@@ -123,11 +123,38 @@ public final class ReminderEngine: ObservableObject {
         } catch {
             // A corrupt or unreadable file must not prevent the app from
             // starting; fall back to defaults rather than crashing on launch.
+            isStandingIn = error is UnreadableDataError
             reminders = DefaultReminders.starterSet(now: now)
             settings = Settings()
             events = []
         }
         refreshNextUp()
+    }
+
+    private func readStore() throws {
+        let data = try store.load()
+        reminders = data.reminders
+        settings = data.settings
+        events = data.events
+    }
+
+    /// Tries again to read a data file that could not be read at launch: a
+    /// disk that was slow to wake, or an iPhone not yet unlocked since it
+    /// restarted. Every tick asks, so the user's reminders come back by
+    /// themselves. Does nothing, and answers false, in every other case.
+    @discardableResult
+    public func reloadIfUnread() -> Bool {
+        guard isStandingIn else { return false }
+        do {
+            try readStore()
+        } catch {
+            isStandingIn = error is UnreadableDataError
+            return false
+        }
+        isStandingIn = false
+        // What the launch would have done with these reminders.
+        absorbBacklogFromDowntime()
+        return true
     }
 
     public func persist() {
@@ -184,9 +211,12 @@ public final class ReminderEngine: ObservableObject {
     public func setEnabled(_ enabled: Bool, for id: UUID) {
         guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
         reminders[index].isEnabled = enabled
-        // Re-anchor so re-enabling does not fire instantly from a stale timestamp.
+        // Re-anchor so re-enabling does not fire instantly from a stale
+        // timestamp. That is not a fire, so nothing is waiting for an answer.
         if enabled {
-            reminders[index].lastFiredAt = now
+            let current = now
+            reminders[index].lastFiredAt = current
+            reminders[index].lastAcknowledgedAt = current
             reminders[index].snoozedUntil = nil
         }
         persist()
@@ -384,7 +414,11 @@ public final class ReminderEngine: ObservableObject {
             let stamp = fire.stampDate.roundedToSecond
             let delivered = fire.deliveredAt.roundedToSecond
             let anchor = reminders[index].lastFiredAt ?? reminders[index].createdAt
-            guard stamp > anchor else { continue }
+            // A snoozed wall-clock slot comes back under its own stamp, which
+            // is the anchor already; the snooze it honoured tells it apart.
+            let honoursSnooze = reminders[index].snoozedUntil
+                .map { $0.roundedToSecond <= delivered } ?? false
+            guard stamp > anchor || (stamp == anchor && honoursSnooze) else { continue }
             // Defence in depth against a rewound anchor (an edit saved from a
             // stale copy): the delivery moment is fixed for a given fire, so
             // an event already dated there means this fire is on record.
@@ -399,9 +433,7 @@ public final class ReminderEngine: ObservableObject {
             // stricter than tick()'s unconditional clear: a snooze set *after*
             // this fire was delivered is a promise about the future, and the
             // past fire being reconciled must not eat it.
-            if let snoozed = reminders[index].snoozedUntil, snoozed <= stamp {
-                reminders[index].snoozedUntil = nil
-            }
+            if honoursSnooze { reminders[index].snoozedUntil = nil }
             record(.fired, for: reminders[index], at: delivered)
             changed = true
         }
@@ -427,6 +459,7 @@ public final class ReminderEngine: ObservableObject {
     /// due window because firing stamps `lastFiredAt`.
     @discardableResult
     public func tick() -> [Reminder] {
+        reloadIfUnread()
         let current = now
         expireTimedPauseIfNeeded(at: current)
 
@@ -600,7 +633,13 @@ public final class ReminderEngine: ObservableObject {
 
     // MARK: - User responses
 
-    public func complete(id: UUID) {
+    /// - Parameter answersFire: True for an answer given on something a fire
+    ///   put in front of the user (a notification, a card, a takeover), which
+    ///   may be an old one still lying around. It only ever acknowledges, and
+    ///   never consumes an upcoming slot: a second answer to the same reminder
+    ///   is not the next one done early. False for a "Done" offered at any
+    ///   time, as in the menu.
+    public func complete(id: UUID, answersFire: Bool = false) {
         guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
         let current = now
         let reminder = reminders[index]
@@ -623,7 +662,10 @@ public final class ReminderEngine: ObservableObject {
                 guard let ackedAt = reminder.lastAcknowledgedAt else { return true }
                 return firedAt > ackedAt
             }()
-            if !awaitingAck {
+            // Done early already: this slot is consumed, and a second press
+            // must not take the one after it as well.
+            let doneEarly = reminder.lastFiredAt.map { $0 > current } ?? false
+            if !awaitingAck, !doneEarly, !answersFire {
                 if let upcoming = Scheduler.nextScheduleSlot(
                     for: reminder, calendar: calendar
                 ), upcoming > current {
@@ -638,7 +680,12 @@ public final class ReminderEngine: ObservableObject {
             }
         }
 
-        reminders[index].lastAcknowledgedAt = current
+        // A slot done ahead of time is answered as of that slot. Stamped with
+        // the present, it would look like a fire still waiting for its answer
+        // when the next slot is done early too.
+        reminders[index].lastAcknowledgedAt = max(
+            current, reminders[index].lastFiredAt ?? current
+        )
         reminders[index].snoozedUntil = nil
         record(.completed, for: reminders[index], at: current)
         persist()
@@ -658,7 +705,10 @@ public final class ReminderEngine: ObservableObject {
     public func dismiss(id: UUID) {
         guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
         let current = now
-        reminders[index].lastAcknowledgedAt = current
+        // Never moved back: a slot done early is answered as of the slot.
+        reminders[index].lastAcknowledgedAt = max(
+            current, reminders[index].lastAcknowledgedAt ?? current
+        )
         record(.dismissed, for: reminders[index], at: current)
         persist()
         refreshNextUp()
@@ -673,7 +723,7 @@ public final class ReminderEngine: ObservableObject {
         // when the countdowns stopped, and the phase preserved at resume is
         // measured from it.
         settings.pausedAt = paused ? (settings.pausedAt ?? now) : nil
-        if paused { presenter?.dismissAll() }
+        if paused { dismissEverything() }
         persist()
         refreshNextUp()
     }
@@ -682,9 +732,16 @@ public final class ReminderEngine: ObservableObject {
         settings.isPaused = true
         settings.pausedAt = settings.pausedAt ?? now
         settings.pausedUntil = now.addingTimeInterval(TimeInterval(minutes * 60))
-        presenter?.dismissAll()
+        dismissEverything()
         persist()
         refreshNextUp()
+    }
+
+    /// Warnings come off the screen too, so one is due again if the pause
+    /// lifts before its takeover.
+    private func dismissEverything() {
+        warnedTakeovers.removeAll()
+        presenter?.dismissAll()
     }
 
     public func resume() {
