@@ -116,7 +116,7 @@ Each phase ends with its tests green and a commit on the `android-port` branch.
 - Update `PARITY.md` (new column), `README.md`, `docs/releasing.md`, and add `Android/README.md` and `Android/TESTING.md`.
 
 **7. Release**
-- `release.yml` gains an Android job: tests, then a signed bundle kept as a workflow artifact and uploaded to Play by hand at first. It is not attached to the GitHub release.
+- `release.yml` gains an Android job: tests, then a signed bundle kept as a workflow artifact and uploaded to Play by hand at first. It is not attached to the GitHub release; a signed APK is.
 - Store listing from `docs/app-store-listing.md`, screenshots, health and data-safety forms (AI import sends text to OpenAI), and declarations for exact alarms and full-screen notifications.
 - Internal test, then closed test with real users, then production. The pauselet.com privacy and download pages need an Android update in their own repo.
 

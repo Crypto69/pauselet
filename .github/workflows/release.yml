@@ -1,13 +1,14 @@
-# A `v*` tag (e.g. v1.0.0) produces one GitHub Release carrying all three
-# platforms, so a change to the shared core cannot ship to Mac users and quietly
+# A `v*` tag (e.g. v1.0.0) produces one GitHub Release carrying every
+# platform, so a change to the shared core cannot ship to Mac users and quietly
 # miss everyone else:
 #
 #   - macOS    Pauselet-<v>.zip, Developer ID signed and notarized
 #   - Windows  Pauselet-<v>-windows-x64.zip, self-contained (no .NET to install)
 #   - iOS      Pauselet-<v>-ios-archive.zip, an unsigned .xcarchive
+#   - Android  Pauselet-<v>-android.apk, signed; left out if there is no key
 #
-# Android is built and tested here too, but goes to Google Play by hand, from
-# the run's `android` artifact, and is not attached to the release.
+# The Android bundle (.aab) for Google Play is uploaded there by hand, from the
+# run's `android` artifact, and is not attached to the release.
 #
 # Each platform runs its own test suite before it builds, because a tag push
 # matches neither ci.yml's `branches: [main]` nor its `pull_request` trigger —
@@ -339,7 +340,7 @@ jobs:
         run: ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease
 
       # All four or none, for the same reason as on the Mac: Google Play
-      # refuses a bundle that is not signed with the upload key.
+      # refuses an unsigned bundle, and a phone refuses an unsigned APK.
       - name: Are the Android signing secrets present?
         id: signing
         env:
@@ -355,14 +356,14 @@ jobs:
           if [ -z "$missing" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           elif [ -z "$present" ]; then
-            echo "::warning::no Android signing secrets are set: the bundle is unsigned and Google Play will not take it"
+            echo "::warning::no Android signing secrets are set: the release will have no APK, and Google Play will not take the unsigned bundle"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "::error::Android signing secrets are incomplete (missing:$missing). Set all four or none; see docs/releasing.md."
             exit 1
           fi
 
-      - name: Build the signed bundle
+      - name: Build the signed APK and bundle
         if: steps.signing.outputs.enabled == 'true'
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -372,9 +373,13 @@ jobs:
         run: |
           export PAUSELET_KEYSTORE="$RUNNER_TEMP/upload.keystore"
           echo "$ANDROID_KEYSTORE" | base64 --decode > "$PAUSELET_KEYSTORE"
-          ./gradlew :app:bundleRelease
+          ./gradlew :app:assembleRelease :app:bundleRelease
           rm -f "$PAUSELET_KEYSTORE"
           jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q "jar verified"
+          # The fingerprint printed here must be the same for every release:
+          # phones refuse an update signed with another key.
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Build an unsigned bundle
         if: steps.signing.outputs.enabled != 'true'
@@ -382,14 +387,17 @@ jobs:
 
       - name: Name it after the version
         run: |
+          v='${{ needs.version.outputs.app_version }}'
           mkdir -p dist
-          cp app/build/outputs/bundle/release/app-release.aab \
-            "dist/Pauselet-${{ needs.version.outputs.app_version }}-android.aab"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/Pauselet-$v-android.aab"
+          if [ '${{ steps.signing.outputs.enabled }}' = true ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/Pauselet-$v-android.apk"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: Android/dist/*.aab
+          path: Android/dist/*
           if-no-files-found: error
 
   release:
@@ -418,6 +426,10 @@ jobs:
           v='${{ needs.version.outputs.app_version }}'
           cp "artifacts/Pauselet-$v.zip" artifacts/Pauselet-macOS.zip
           cp "artifacts/Pauselet-$v-windows-x64.zip" artifacts/Pauselet-Windows-x64.zip
+          # Only a signed APK gets this far; without the key there is none.
+          if [ -f "artifacts/Pauselet-$v-android.apk" ]; then
+            cp "artifacts/Pauselet-$v-android.apk" artifacts/Pauselet-Android.apk
+          fi
 
       - name: Write the release notes header
         run: |
@@ -454,6 +466,16 @@ jobs:
           from a download like this; TestFlight distribution is not set up yet.
 
           EOF_NOTES
+          if [ -f "artifacts/Pauselet-$v-android.apk" ]; then
+            cat >> notes.md <<EOF_NOTES
+          **Android 8 or later** — \`Pauselet-$v-android.apk\`
+          Open it on the phone. Android asks once for permission to install apps
+          from your browser or file manager. Pauselet does not look for updates
+          on Android: install a newer APK over the old one and your reminders
+          stay.
+
+          EOF_NOTES
+          fi
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -463,4 +485,6 @@ jobs:
           # A tag with a suffix (v0.0.1-test, v1.5.0-rc1) must never become
           # "latest": the website's download links would serve it.
           prerelease: ${{ contains(needs.version.outputs.app_version, '-') }}
-          files: artifacts/*.zip
+          files: |
+            artifacts/*.zip
+            artifacts/*.apk

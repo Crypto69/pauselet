@@ -21,8 +21,11 @@ exercise text with AI, that text is sent to OpenAI using a key you supply.
 - **iPhone** — not yet installable. Each release carries an unsigned Xcode
   archive so the iOS build is always proven, but Apple only allows an app to be
   installed through TestFlight or the App Store, and neither is set up yet.
-- **Android** — not yet installable. The app is built and tested with every
-  release; it will come from Google Play.
+- **Android 8 or later** — `Pauselet-<version>-android.apk`, in releases after
+  1.4.3. Open it on the phone; Android asks once for permission to install apps
+  from your browser or file manager. It does not look for updates: install a
+  newer APK over the old one and your reminders stay. It is not on Google Play
+  yet.
 
 Every release is built, tested and published from one tag, so the
 platforms never drift apart — see [docs/releasing.md](docs/releasing.md).
@@ -404,9 +407,9 @@ ditto -c -k --keepParent dist/Pauselet.app dist/Pauselet-1.0.0.zip
 ./scripts/notarize.sh dist/Pauselet.app dist/Pauselet-1.0.0.zip
 ```
 
-Releases are automated: pushing a `v*` tag builds, tests and publishes all three
-platforms — macOS, Windows and iOS — as one GitHub Release, and builds the
-bundle for Google Play. See
+Releases are automated: pushing a `v*` tag builds, tests and publishes all four
+platforms — macOS, Windows, iOS and Android — as one GitHub Release, and builds
+the bundle for Google Play. See
 [docs/releasing.md](docs/releasing.md).
 
 Two launch flags help when working on the UI: `--open-settings` opens the

@@ -24,6 +24,9 @@ cd Android
 ./gradlew :app:installDebug         # onto a connected phone or emulator
 ```
 
+A signed release APK, the one on GitHub, needs the key:
+[docs/releasing.md](../docs/releasing.md#the-android-key).
+
 The version comes from `scripts/version.sh` like every other platform's: the
 name from `VERSION` or the tag, the version code from the commit count.
 
@@ -96,4 +99,5 @@ interface, so they are tested without a phone.
 
 ## Releasing
 
-See [docs/releasing.md](../docs/releasing.md#google-play).
+The release workflow attaches a signed APK to the GitHub Release and builds the
+bundle for Google Play. See [docs/releasing.md](../docs/releasing.md#the-android-key).

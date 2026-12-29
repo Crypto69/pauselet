@@ -77,7 +77,7 @@ to and including 1.4.1 still have the fault:
 | Countdown finishes the takeover by itself | ✅ | ✅ | ✅ *VM-checked 2026-11-12* | ✅ |
 | Takeover held until the timer ends (snooze-only / locked, Esc held to leave) | ✅ | ✅ *in-app only, by design; the handed-off notification drops its Done button* | ✅ *VM-checked 2026-11-12* | ✅ *leaving keeps it as a notification without Done* |
 | History "when" column static, refreshed by the minute | ✅ | ✅ | ➖ *already static* | ✅ |
-| "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* | ➖ *Google Play updates it* |
+| "Update to x.y.z…" in the quick menu (GitHub builds only) | ✅ | ➖ *App Store updates it* | ✅ *VM-checked 2026-12-06; menu item not clicked live* | ➖ *Google Play updates it; a copy installed from the GitHub APK is updated by hand* |
 | The store's rating request after a finished takeover (store builds only; `RatingPrompt` in the core) | ✅ *App Store build; sheet seen on macOS 26 from a development build* | ✅ *seen in the simulator* | ✅ *Store build; VM-checked 2026-12-07 as far as Microsoft's sign-in window, the rating dialog itself unseen* | ✅ *Play build; sheet unseen, needs a Play install* |
 | Music / Spotify | ✅ | ➖ *by design* | ➖ *deferred to v2* | ➖ *by design* |
 

@@ -5,8 +5,8 @@ listing's ([app-store-listing.md](app-store-listing.md)) with the iPhone wording
 taken out. Google's rules were read on 28 December 2026; the page is linked
 beside each one, and the ones marked **check** were not settled by it.
 
-**Not done yet:** a developer account, the upload key
-([releasing.md](releasing.md#google-play)), the feature graphic, the
+**Not done yet:** a developer account, the signing
+key ([releasing.md](releasing.md#google-play)), the feature graphic, the
 screenshots, the privacy page's Android edits, and the real-phone checks
 ([Android/TESTING.md](../Android/TESTING.md)).
 
